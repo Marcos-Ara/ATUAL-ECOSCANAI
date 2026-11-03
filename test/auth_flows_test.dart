@@ -4,11 +4,27 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
   test('mensagens de autenticação continuam amigáveis', () {
-    expect(const AuthFailure('INVALID_CREDENTIALS').toString(), 'E-mail ou senha incorretos.');
-    expect(const AuthFailure('EMAIL_NOT_CONFIRMED').toString(), 'Confirme seu e-mail antes de entrar.');
-    expect(const AuthFailure('EMAIL_EXISTS').toString(), 'Este e-mail já possui uma conta. Entre com sua senha.');
+    expect(
+      const AuthFailure('INVALID_CREDENTIALS').toString(),
+      contains('E-mail ou senha incorretos.'),
+    );
+    expect(
+      const AuthFailure('INVALID_CREDENTIALS').toString(),
+      contains('entre com Google'),
+    );
+    expect(
+      const AuthFailure('EMAIL_NOT_CONFIRMED').toString(),
+      'Confirme seu e-mail antes de entrar.',
+    );
+    expect(
+      const AuthFailure('EMAIL_EXISTS').toString(),
+      contains('Entre com Google'),
+    );
     expect(const AuthFailure('GOOGLE_CONFIG').toString(), contains('Supabase'));
-    expect(const AuthFailure('GOOGLE_EXCHANGE').toString(), contains('Client ID'));
+    expect(
+      const AuthFailure('GOOGLE_EXCHANGE').toString(),
+      contains('Client ID'),
+    );
   });
 
   test('modo visitante entra sem criar sessão Supabase', () {
@@ -28,5 +44,4 @@ void main() {
     auth.leaveGuest();
     expect(auth.isGuest, isFalse);
   });
-
 }

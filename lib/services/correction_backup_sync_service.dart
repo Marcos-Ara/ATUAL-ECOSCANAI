@@ -55,11 +55,16 @@ class CorrectionBackupSyncService {
       onConflict: 'usuario_id,id_correcao_cliente',
     );
     if (_client.auth.currentUser?.id != user.id) return false;
-    await FirebaseAccountBackupService.shared.saveCorrection(
-      user.id,
-      sample,
-      supabaseImagePath: path,
-    );
+    try {
+      await FirebaseAccountBackupService.shared.saveCorrection(
+        user.id,
+        sample,
+        supabaseImagePath: path,
+      );
+    } catch (_) {
+      // The private Supabase backup is authoritative; Firestore only stores
+      // supplementary metadata about the most recent account action.
+    }
     return _client.auth.currentUser?.id == user.id;
   }
 

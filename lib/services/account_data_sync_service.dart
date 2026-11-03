@@ -100,81 +100,74 @@ class AccountDataSyncService {
   Future<bool> _restoreFromSupabase(EcoScanStore store) async {
     final uid = _client.auth.currentUser?.id;
     if (uid == null || store.userId != uid) return false;
-    var success = true;
     final scanSync = ScanSyncService(client: _client);
     final correctionSync = CorrectionBackupSyncService(client: _client);
 
-    try {
-      final settingsSaved = await store
-          .syncAccountSettings()
-          .timeout(const Duration(seconds: 12));
-      success = success && settingsSaved;
-    } catch (_) {
-      success = false;
-    }
-
-    if (!_isCurrent(store, uid)) return false;
-    try {
-      await scanSync
+    // These account sections use separate tables. Fetch them together so a
+    // slow profile or correction request does not hold up the scan history.
+    final settingsFuture = _captureBool(
+      () => store.syncAccountSettings().timeout(const Duration(seconds: 12)),
+    );
+    final deletionsFuture = _captureVoid(
+      () => scanSync
           .reconcileDeletions(store)
-          .timeout(const Duration(seconds: 20));
-    } catch (_) {
-      success = false;
-    }
-
-    if (!_isCurrent(store, uid)) return false;
-    try {
-      await store.primePendingScanUploadQueue();
-      final scansSaved = await scanSync
-          .syncPending(store)
-          .timeout(const Duration(seconds: 35));
-      success = success && scansSaved;
-    } catch (_) {
-      success = false;
-    }
-
-    if (!_isCurrent(store, uid)) return false;
-    try {
-      final records = await scanSync
-          .fetchAll()
-          .timeout(const Duration(seconds: 35));
-      if (!_isCurrent(store, uid)) return false;
-      await store.mergeCloudDetections(records);
-    } catch (_) {
-      success = false;
-    }
-
-    if (!_isCurrent(store, uid)) return false;
-    try {
-      await store.primePendingCorrectionUploadQueue();
-      final correctionsSaved = await correctionSync
+          .timeout(const Duration(seconds: 20)),
+    );
+    final correctionsFuture = _captureBool(
+      () => correctionSync
           .syncAndRestore(store)
-          .timeout(const Duration(seconds: 35));
-      success = success && correctionsSaved;
-    } catch (_) {
-      success = false;
+          .timeout(const Duration(seconds: 35)),
+    );
+    final achievementsFuture = _captureIds(
+      () => scanSync
+          .fetchUnlockedAchievementIds()
+          .timeout(const Duration(seconds: 15)),
+    );
+
+    final deletionsSaved = await deletionsFuture;
+    if (!_isCurrent(store, uid)) return false;
+
+    var scansSaved = false;
+    var scansRestored = false;
+    if (deletionsSaved) {
+      // The local outbox can upload while the server pages are being read.
+      // Each page is merged as soon as it arrives, so the newest history is
+      // available before a large account finishes downloading.
+      final scansSavedFuture = _captureBool(() async {
+        await store.primePendingScanUploadQueue();
+        return scanSync
+            .syncPending(store)
+            .timeout(const Duration(seconds: 35));
+      });
+      final scansRestoredFuture = _captureVoid(() async {
+        await scanSync
+            .fetchAll(
+              onPage: (page) => store.mergeCloudDetections(page),
+            )
+            .timeout(const Duration(seconds: 35));
+      });
+      final scanResults = await Future.wait<bool>([
+        scansSavedFuture,
+        scansRestoredFuture,
+      ]);
+      scansSaved = scanResults[0];
+      scansRestored = scanResults[1];
     }
 
     if (!_isCurrent(store, uid)) return false;
-    var unlocked = <String>{};
-    try {
-      unlocked = await scanSync
-          .fetchUnlockedAchievementIds()
-          .timeout(const Duration(seconds: 15));
-    } catch (_) {
-      // If the achievement query is unavailable, derive unlocked IDs from
-      // the restored account state so reinstalling cannot replay old toasts.
-      success = false;
-      unlocked = AchievementProgress.build(
-        scans: store.scanCount,
-        categories: store.detections
-            .map((record) => record.category)
-            .toSet()
-            .length,
-        exploredMap: store.exploredMap,
-        previouslyUnlocked: store.knownAchievementIds,
-      ).where((item) => item.isUnlocked).map((item) => item.id).toSet();
-    }
+    final settingsSaved = await settingsFuture;
+    final correctionsSaved = await correctionsFuture;
+    final remoteUnlocked = await achievementsFuture;
+    var success = deletionsSaved &&
+        scansSaved &&
+        scansRestored &&
+        settingsSaved &&
+        correctionsSaved &&
+        remoteUnlocked != null;
+
+    // If achievements cannot be read, keep the account usable and derive the
+    // local set. The failed read remains eligible for a later retry.
+    var unlocked = remoteUnlocked ?? <String>{};
     unlocked.addAll(
       AchievementProgress.build(
         scans: store.scanCount,
@@ -194,6 +187,33 @@ class AccountDataSyncService {
     return success && _isCurrent(store, uid);
   }
 
+  Future<bool> _captureBool(Future<bool> Function() operation) async {
+    try {
+      return await operation();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _captureVoid(Future<void> Function() operation) async {
+    try {
+      await operation();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<Set<String>?> _captureIds(
+    Future<Set<String>> Function() operation,
+  ) async {
+    try {
+      return await operation();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> _savePending(EcoScanStore store, String uid) async {
     if (!_isCurrent(store, uid)) return false;
     try {
@@ -207,43 +227,41 @@ class AccountDataSyncService {
       return true;
     }
 
-    var success = true;
     final scanSync = ScanSyncService(client: _client);
     final correctionSync = CorrectionBackupSyncService(client: _client);
 
-    try {
-      final settingsSaved = await store
+    final settingsFuture = _captureBool(
+      () => store
           .syncPendingAccountSettings()
-          .timeout(const Duration(seconds: 12));
-      success = success && settingsSaved;
-    } catch (_) {
-      success = false;
-    }
+          .timeout(const Duration(seconds: 12)),
+    );
+    final correctionsFuture = _captureBool(
+      () => correctionSync
+          .uploadPending(store)
+          .timeout(const Duration(seconds: 35)),
+    );
 
     if (!_isCurrent(store, uid)) return false;
+    var scansSaved = true;
     try {
       if (store.pendingScanDeletionIds.isNotEmpty) {
         await scanSync
             .reconcileDeletions(store)
             .timeout(const Duration(seconds: 20));
       }
-      final scansSaved = await scanSync
-          .syncPending(store)
-          .timeout(const Duration(seconds: 35));
-      success = success && scansSaved;
     } catch (_) {
-      success = false;
+      scansSaved = false;
+    }
+    if (scansSaved && _isCurrent(store, uid)) {
+      scansSaved = await _captureBool(() => scanSync
+          .syncPending(store)
+          .timeout(const Duration(seconds: 35)));
     }
 
     if (!_isCurrent(store, uid)) return false;
-    try {
-      final correctionsSaved = await correctionSync
-          .uploadPending(store)
-          .timeout(const Duration(seconds: 35));
-      success = success && correctionsSaved;
-    } catch (_) {
-      success = false;
-    }
+    final settingsSaved = await settingsFuture;
+    final correctionsSaved = await correctionsFuture;
+    final success = scansSaved && settingsSaved && correctionsSaved;
     if (!_isCurrent(store, uid)) return false;
     if (success && _isCurrent(store, uid)) {
       await store.discardSyncedAccountCache();

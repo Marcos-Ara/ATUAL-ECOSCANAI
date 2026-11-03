@@ -44,7 +44,7 @@ class _AuthScreenState extends State<AuthScreen> {
           setState(() {
             _register = false;
             _message =
-                'Este e-mail já possui uma conta. Entre com sua senha abaixo.';
+                'Este e-mail já possui uma conta. Tente entrar com Google. Depois, no Perfil, você pode definir uma senha para usar os dois métodos na mesma conta.';
             _success = false;
             _confirmation.clear();
           });

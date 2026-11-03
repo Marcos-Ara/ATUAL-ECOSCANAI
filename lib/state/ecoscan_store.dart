@@ -577,14 +577,19 @@ class EcoScanStore extends ChangeNotifier {
       );
       if (shouldRecordLatestAction &&
           FirebaseAccountBackupService.shared.isAvailable) {
-        await FirebaseAccountBackupService.shared.saveSettings(
-          owner,
-          darkMode: darkMode,
-          sounds: sounds,
-          notifications: notifications,
-          mapExplored: exploredMap,
-          profilePhoto: profilePhoto,
-        );
+        try {
+          await FirebaseAccountBackupService.shared.saveSettings(
+            owner,
+            darkMode: darkMode,
+            sounds: sounds,
+            notifications: notifications,
+            mapExplored: exploredMap,
+            profilePhoto: profilePhoto,
+          );
+        } catch (_) {
+          // Supabase already saved the settings; this Firestore record is
+          // auxiliary and must not keep the primary outbox pending.
+        }
       }
       if (userId == owner) {
         await _preferences.remove(_pendingPhotoKeyFor(owner));

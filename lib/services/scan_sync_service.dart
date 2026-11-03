@@ -49,11 +49,16 @@ class ScanSyncService {
       onConflict: 'usuario_id,id_leitura_cliente',
     );
     if (_client.auth.currentUser?.id != user.id) return;
-    await FirebaseAccountBackupService.shared.saveScan(
-      user.id,
-      record,
-      supabaseImagePath: payload['caminho_imagem']?.toString(),
-    );
+    try {
+      await FirebaseAccountBackupService.shared.saveScan(
+        user.id,
+        record,
+        supabaseImagePath: payload['caminho_imagem']?.toString(),
+      );
+    } catch (_) {
+      // Supabase owns the account history. The Firestore latest-action copy is
+      // auxiliary and must not leave a successfully saved scan in the outbox.
+    }
   }
 
   Future<void> syncAll(Iterable<DetectionRecord> records) async {
@@ -79,8 +84,8 @@ class ScanSyncService {
   }
 
   /// Flushes only scans that have not yet received a successful cloud ACK.
-  /// Each scan is acknowledged separately so a network failure leaves the
-  /// remaining IDs in the local outbox for the next retry.
+  /// Uploads bounded batches and acknowledges them after the Supabase write.
+  /// A failed batch stays in the local outbox for the next retry.
   Future<bool> syncPending(EcoScanStore store) async {
     final user = _client.auth.currentUser;
     if (user == null || store.userId != user.id) return false;
@@ -90,25 +95,72 @@ class ScanSyncService {
         if (record.id.isNotEmpty) record.id: record,
     };
     var success = true;
-    for (final id in store.pendingScanUploadIds) {
+    final pendingIds = List<String>.of(store.pendingScanUploadIds);
+    const batchSize = 25;
+    for (var start = 0; start < pendingIds.length; start += batchSize) {
       if (store.userId != user.id || _client.auth.currentUser?.id != user.id) {
         return false;
       }
-      final record = recordsById[id];
-      if (record == null) {
-        // A local deletion owns this ID now; it must not be recreated by an
-        // older pending upload marker.
-        await store.acknowledgeScanUploads([id], userIdOverride: user.id);
+      final end = (start + batchSize).clamp(0, pendingIds.length).toInt();
+      final batchIds = pendingIds.sublist(start, end);
+      final records = <DetectionRecord>[];
+      final missingIds = <String>[];
+      for (final id in batchIds) {
+        final record = recordsById[id];
+        if (record == null) {
+          // A local deletion owns this ID; never recreate it from an old
+          // upload marker.
+          missingIds.add(id);
+        } else {
+          records.add(record);
+        }
+      }
+      if (records.isEmpty) {
+        await store.acknowledgeScanUploads(
+          missingIds,
+          userIdOverride: user.id,
+        );
         continue;
       }
       try {
-        await upsert(record);
+        final payloads = await Future.wait(
+          records.map((record) => _recordPayload(user.id, record)),
+        );
+        if (store.userId != user.id ||
+            _client.auth.currentUser?.id != user.id) {
+          return false;
+        }
+        await _client.from('leituras_scan').upsert(
+          payloads,
+          onConflict: 'usuario_id,id_leitura_cliente',
+        );
+        if (store.userId != user.id ||
+            _client.auth.currentUser?.id != user.id) {
+          return false;
+        }
+
+        var latestIndex = 0;
+        for (var index = 1; index < records.length; index++) {
+          if (records[index].detectedAt.isAfter(records[latestIndex].detectedAt)) {
+            latestIndex = index;
+          }
+        }
+        try {
+          await FirebaseAccountBackupService.shared.saveScan(
+            user.id,
+            records[latestIndex],
+            supabaseImagePath:
+                payloads[latestIndex]['caminho_imagem']?.toString(),
+          );
+        } catch (_) {
+          // This latest-action document is supplementary to the Supabase rows.
+        }
         if (store.userId != user.id ||
             _client.auth.currentUser?.id != user.id) {
           return false;
         }
         await store.acknowledgeScanUploads(
-          [id],
+          [...batchIds],
           userIdOverride: user.id,
         );
       } catch (_) {
@@ -170,16 +222,22 @@ class ScanSyncService {
         ids.sublist(start, end).map((id) => _scanImagePath(user.id, id)).toList(),
       );
     }
-    await FirebaseAccountBackupService.shared.deleteScans(user.id, ids);
+    try {
+      await FirebaseAccountBackupService.shared.deleteScans(user.id, ids);
+    } catch (_) {
+      // The Supabase tombstones and row/storage deletions are authoritative.
+    }
   }
 
   /// Restores only the signed-in user's history and creates short-lived private
   /// image URLs for display in the app.
-  Future<List<DetectionRecord>> fetchAll() async {
+  Future<List<DetectionRecord>> fetchAll({
+    Future<void> Function(List<DetectionRecord> page)? onPage,
+  }) async {
     final userId = _client.auth.currentUser?.id;
     if (userId == null) return const [];
 
-    const pageSize = 500;
+    const pageSize = 100;
     final records = <DetectionRecord>[];
     for (var start = 0; ; start += pageSize) {
       final rows = await _client
@@ -197,11 +255,12 @@ class ScanSyncService {
       if (_client.auth.currentUser?.id != userId) return const [];
       final signedUrls = await _signedImageUrls(rows, userId);
       if (_client.auth.currentUser?.id != userId) return const [];
+      final pageRecords = <DetectionRecord>[];
       for (final raw in rows) {
         final row = raw;
         final imageStoragePath = row['caminho_imagem']?.toString() ?? '';
         final imageUrl = signedUrls[imageStoragePath] ?? '';
-        records.add(
+        pageRecords.add(
           DetectionRecord(
             id: row['id_leitura_cliente']?.toString() ?? '',
             name: row['nome_material']?.toString() ?? '',
@@ -228,6 +287,8 @@ class ScanSyncService {
           ),
         );
       }
+      records.addAll(pageRecords);
+      if (pageRecords.isNotEmpty) await onPage?.call(pageRecords);
       if (rows.length < pageSize) break;
     }
     return records;

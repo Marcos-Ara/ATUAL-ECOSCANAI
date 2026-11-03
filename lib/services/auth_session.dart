@@ -42,7 +42,8 @@ class Account {
       // Supabase confirms identities authenticated by an external provider
       // such as Google. Requiring emailConfirmedAt alone can strand a valid
       // OAuth user on the e-mail verification screen.
-      verified: user.emailConfirmedAt != null ||
+      verified:
+          user.emailConfirmedAt != null ||
           (provider != null && provider.isNotEmpty && provider != 'email'),
     );
   }
@@ -56,37 +57,35 @@ class AuthFailure implements Exception {
 
   @override
   String toString() => switch (code) {
-        'INVALID_CREDENTIALS' => 'E-mail ou senha incorretos.',
-        'EMAIL_EXISTS' => 'Este e-mail já possui uma conta. Entre com sua senha.',
-        'INVALID_EMAIL' => 'Digite um e-mail válido.',
-        'WEAK_PASSWORD' => 'Use uma senha com pelo menos 6 caracteres.',
-        'TOO_MANY_REQUESTS' =>
-          'Muitas tentativas. Aguarde e tente novamente.',
-        'EMAIL_NOT_CONFIRMED' =>
-          'Confirme seu e-mail antes de entrar.',
-        'EMAIL_DELIVERY_NOT_CONFIGURED' =>
-          'O Supabase não conseguiu enviar o e-mail. Configure um SMTP para enviar mensagens a esse endereço.',
-        'EMAIL_IN_USE' =>
-          'Esse e-mail já está vinculado a outra conta.',
-        'SESSION_EXPIRED' =>
-          'Sua sessão expirou. Entre novamente.',
-        'PROFILE_SAVE' =>
-          'Não foi possível salvar o nome no perfil da conta. Tente novamente.',
-        'PROFILE_NAME_REQUIRED' =>
-          'Digite o nome que deseja usar no perfil.',
-        'NETWORK' =>
-          'Sem conexão com o serviço. Confira a internet e tente novamente.',
-        'GOOGLE_CONFIG' =>
-          'O login com Google ainda precisa ser habilitado e configurado no Supabase.',
-        'GOOGLE_EXCHANGE' =>
-          'O Google respondeu, mas o Supabase não conseguiu concluir o login. Confira o Client ID e o Client Secret do Google no Supabase e tente novamente.',
-        'GOOGLE_TIMEOUT' =>
-          'O Google não concluiu o retorno ao EcoScan. Confira a URL de retorno do app nas configurações do Supabase e tente novamente.',
-        'CANCELED' => 'Acesso cancelado.',
-        _ => details?.isNotEmpty == true
-            ? 'Não foi possível concluir: $details'
-            : 'Não foi possível concluir. Tente novamente.',
-      };
+    'INVALID_CREDENTIALS' =>
+      'E-mail ou senha incorretos. Se sua conta foi criada com Google, entre com Google e defina uma senha no Perfil para usar os dois métodos na mesma conta.',
+    'EMAIL_EXISTS' =>
+      'Este e-mail já possui uma conta. Entre com Google; depois, no Perfil, você pode definir uma senha para usar os dois métodos na mesma conta.',
+    'INVALID_EMAIL' => 'Digite um e-mail válido.',
+    'WEAK_PASSWORD' => 'Use uma senha com pelo menos 6 caracteres.',
+    'TOO_MANY_REQUESTS' => 'Muitas tentativas. Aguarde e tente novamente.',
+    'EMAIL_NOT_CONFIRMED' => 'Confirme seu e-mail antes de entrar.',
+    'EMAIL_DELIVERY_NOT_CONFIGURED' =>
+      'O Supabase não conseguiu enviar o e-mail. Configure um SMTP para enviar mensagens a esse endereço.',
+    'EMAIL_IN_USE' => 'Esse e-mail já está vinculado a outra conta.',
+    'SESSION_EXPIRED' => 'Sua sessão expirou. Entre novamente.',
+    'PROFILE_SAVE' =>
+      'Não foi possível salvar o nome no perfil da conta. Tente novamente.',
+    'PROFILE_NAME_REQUIRED' => 'Digite o nome que deseja usar no perfil.',
+    'NETWORK' =>
+      'Sem conexão com o serviço. Confira a internet e tente novamente.',
+    'GOOGLE_CONFIG' =>
+      'O login com Google ainda precisa ser habilitado e configurado no Supabase.',
+    'GOOGLE_EXCHANGE' =>
+      'O Google respondeu, mas o Supabase não conseguiu concluir o login. Confira o Client ID e o Client Secret do Google no Supabase e tente novamente.',
+    'GOOGLE_TIMEOUT' =>
+      'O Google não concluiu o retorno ao EcoScan. Confira a URL de retorno do app nas configurações do Supabase e tente novamente.',
+    'CANCELED' => 'Acesso cancelado.',
+    _ =>
+      details?.isNotEmpty == true
+          ? 'Não foi possível concluir: $details'
+          : 'Não foi possível concluir. Tente novamente.',
+  };
 }
 
 class AuthSession extends ChangeNotifier {
@@ -104,11 +103,10 @@ class AuthSession extends ChangeNotifier {
   //
   // o Supabase deve voltar para o EcoScan.
   //
-  static const String _mobileAuthRedirect =
-      BackendConfig.mobileAuthRedirect;
+  static const String _mobileAuthRedirect = BackendConfig.mobileAuthRedirect;
 
   AuthSession({SupabaseClient? client})
-      : _client = client ?? Supabase.instance.client {
+    : _client = client ?? Supabase.instance.client {
     // Supabase Flutter already restores the locally persisted session during
     // initialization. Start from that value instead of running a second restore
     // pass from the UI, which caused duplicate auth-state rebuilds.
@@ -124,9 +122,7 @@ class AuthSession extends ChangeNotifier {
           passwordRecovery = false;
         }
 
-        _applyUser(
-          data.session?.user ?? _client.auth.currentUser,
-        );
+        _applyUser(data.session?.user ?? _client.auth.currentUser);
         if (data.event == AuthChangeEvent.signedIn ||
             data.event == AuthChangeEvent.initialSession) {
           unawaited(refreshProfileName());
@@ -241,12 +237,110 @@ class AuthSession extends ChangeNotifier {
 
   String? get verificationEmail {
     final email = account?.email;
-    return email != null && email.isNotEmpty ? email : _pendingVerificationEmail;
+    return email != null && email.isNotEmpty
+        ? email
+        : _pendingVerificationEmail;
   }
 
   bool get googleReady =>
       BackendConfig.supabaseUrl.isNotEmpty &&
       BackendConfig.supabasePublicKey.isNotEmpty;
+
+  /// A Google-only account can add a password without creating another user.
+  /// Keeping both sign-in methods on this Supabase user preserves its UID and
+  /// therefore restores the same scans, corrections and preferences.
+  bool get hasEmailPassword {
+    final user = _client.auth.currentUser;
+    if (user == null) return false;
+    return user.identities?.any((identity) => identity.provider == 'email') ==
+            true ||
+        user.appMetadata['provider'] == 'email';
+  }
+
+  /// A verified second factor requires a one-time code before opening the app.
+  /// Supabase Auth keeps the AAL state in the signed session token.
+  bool get requiresMfaChallenge {
+    if (account == null || isGuest || _client.auth.currentSession == null) {
+      return false;
+    }
+    final assurance = _client.auth.mfa.getAuthenticatorAssuranceLevel();
+    return assurance.nextLevel?.name == 'aal2' &&
+        assurance.currentLevel?.name != 'aal2';
+  }
+
+  Future<List<Factor>> listVerifiedTotpFactors() async {
+    try {
+      return (await _client.auth.mfa.listFactors()).totp;
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
+  Future<AuthMFAEnrollResponse> beginTotpEnrollment() async {
+    try {
+      return await _client.auth.mfa.enroll(
+        factorType: FactorType.totp,
+        issuer: 'EcoScan AI',
+        friendlyName: 'EcoScan AI',
+      );
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
+  Future<void> verifyTotpEnrollment({
+    required String factorId,
+    required String code,
+  }) async {
+    try {
+      await _client.auth.mfa.challengeAndVerify(
+        factorId: factorId,
+        code: code.trim(),
+      );
+      _applyUser(_client.auth.currentUser);
+      notifyListeners();
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
+  Future<void> verifyTotpSignIn({
+    required String factorId,
+    required String code,
+  }) async {
+    try {
+      await _client.auth.mfa.challengeAndVerify(
+        factorId: factorId,
+        code: code.trim(),
+      );
+      _applyUser(_client.auth.currentUser);
+      notifyListeners();
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
+  Future<void> removeTotpFactor(String factorId) async {
+    try {
+      await _client.auth.mfa.unenroll(factorId);
+      final response = await _client.auth.getUser();
+      _applyUser(response.user);
+      notifyListeners();
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
+  Future<void> discardTotpEnrollment(String factorId) async {
+    try {
+      await _client.auth.mfa.unenroll(factorId);
+    } catch (error) {
+      // An unfinished factor is not active; ignore cleanup errors when the
+      // enrollment has already expired or the user cancelled the session.
+      if (_client.auth.currentSession == null) return;
+      throw _failureFor(error);
+    }
+  }
 
   // ============================================================
   // URL DE RETORNO
@@ -366,15 +460,11 @@ class AuthSession extends ChangeNotifier {
         return const AuthFailure('GOOGLE_EXCHANGE');
       }
 
-      if (message.contains('session') ||
-          message.contains('jwt')) {
+      if (message.contains('session') || message.contains('jwt')) {
         return const AuthFailure('SESSION_EXPIRED');
       }
 
-      return AuthFailure(
-        'AUTH',
-        error.message,
-      );
+      return AuthFailure('AUTH', error.message);
     }
 
     final text = error.toString().toLowerCase();
@@ -385,10 +475,7 @@ class AuthSession extends ChangeNotifier {
       return const AuthFailure('NETWORK');
     }
 
-    return AuthFailure(
-      'UNKNOWN',
-      error.toString(),
-    );
+    return AuthFailure('UNKNOWN', error.toString());
   }
 
   Future<void> reload() async {
@@ -417,17 +504,13 @@ class AuthSession extends ChangeNotifier {
   // LOGIN E-MAIL / SENHA
   // ============================================================
 
-  Future<void> signIn(
-    String email,
-    String password,
-  ) async {
+  Future<void> signIn(String email, String password) async {
     guestMode = false;
 
     authNotice = null;
 
     try {
-      final response =
-          await _client.auth.signInWithPassword(
+      final response = await _client.auth.signInWithPassword(
         email: email.trim(),
         password: password,
       );
@@ -444,11 +527,7 @@ class AuthSession extends ChangeNotifier {
   // CADASTRO
   // ============================================================
 
-  Future<void> register(
-    String name,
-    String email,
-    String password,
-  ) async {
+  Future<void> register(String name, String email, String password) async {
     guestMode = false;
 
     authNotice = null;
@@ -460,9 +539,7 @@ class AuthSession extends ChangeNotifier {
         email: normalizedEmail,
         password: password,
         emailRedirectTo: _redirectUrl,
-        data: {
-          'full_name': name.trim(),
-        },
+        data: {'full_name': name.trim()},
       );
 
       final user = response.user;
@@ -504,9 +581,7 @@ class AuthSession extends ChangeNotifier {
     final email = verificationEmail;
 
     if (email == null || email.isEmpty) {
-      throw const AuthFailure(
-        'SESSION_EXPIRED',
-      );
+      throw const AuthFailure('SESSION_EXPIRED');
     }
 
     try {
@@ -526,9 +601,7 @@ class AuthSession extends ChangeNotifier {
   // RECUPERAÇÃO DE SENHA
   // ============================================================
 
-  Future<void> resetPassword(
-    String email,
-  ) async {
+  Future<void> resetPassword(String email) async {
     authNotice = null;
 
     try {
@@ -564,8 +637,7 @@ class AuthSession extends ChangeNotifier {
           .select('usuario_id');
       if (rows.isEmpty) throw const AuthFailure('PROFILE_SAVE');
 
-      _profileNameVersions[user.id] =
-          (_profileNameVersions[user.id] ?? 0) + 1;
+      _profileNameVersions[user.id] = (_profileNameVersions[user.id] ?? 0) + 1;
       _profileNameCache[user.id] = cleanedName;
       account = Account.fromSupabase(user, profileName: cleanedName);
       notifyListeners();
@@ -630,17 +702,10 @@ class AuthSession extends ChangeNotifier {
   // ALTERAR SENHA
   // ============================================================
 
-  Future<void> changePassword(
-    String current,
-    String next,
-  ) async {
+  Future<void> changePassword(String current, String next) async {
     try {
-      final response =
-          await _client.auth.updateUser(
-        UserAttributes(
-          password: next,
-          currentPassword: current,
-        ),
+      final response = await _client.auth.updateUser(
+        UserAttributes(password: next, currentPassword: current),
       );
 
       _applyUser(response.user);
@@ -651,19 +716,31 @@ class AuthSession extends ChangeNotifier {
     }
   }
 
+  /// Adds the email/password sign-in method to an authenticated provider
+  /// account. This keeps Google and password sign-in on the same Supabase UID.
+  Future<void> setInitialPassword(String next) async {
+    if (next.length < 6) throw const AuthFailure('WEAK_PASSWORD');
+    final user = _client.auth.currentUser;
+    if (user == null) throw const AuthFailure('SESSION_EXPIRED');
+    try {
+      final response = await _client.auth.updateUser(
+        UserAttributes(password: next),
+      );
+      _applyUser(response.user ?? user);
+      notifyListeners();
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
   // ============================================================
   // FINALIZAR RECUPERAÇÃO DE SENHA
   // ============================================================
 
-  Future<void> completePasswordRecovery(
-    String next,
-  ) async {
+  Future<void> completePasswordRecovery(String next) async {
     try {
-      final response =
-          await _client.auth.updateUser(
-        UserAttributes(
-          password: next,
-        ),
+      final response = await _client.auth.updateUser(
+        UserAttributes(password: next),
       );
 
       _applyUser(response.user);
@@ -676,9 +753,7 @@ class AuthSession extends ChangeNotifier {
     }
   }
 
-  void _clearGoogleGuard({
-    bool notify = true,
-  }) {
+  void _clearGoogleGuard({bool notify = true}) {
     _googleGuardTimer?.cancel();
 
     _googleGuardTimer = null;
@@ -712,9 +787,7 @@ class AuthSession extends ChangeNotifier {
     if (googleBusy) return;
 
     if (!googleReady) {
-      throw const AuthFailure(
-        'GOOGLE_CONFIG',
-      );
+      throw const AuthFailure('GOOGLE_CONFIG');
     }
 
     if (_client.auth.currentSession != null) {
@@ -728,8 +801,7 @@ class AuthSession extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final started =
-          await _client.auth.signInWithOAuth(
+      final started = await _client.auth.signInWithOAuth(
         OAuthProvider.google,
 
         // WEB:
@@ -743,31 +815,23 @@ class AuthSession extends ChangeNotifier {
             ? LaunchMode.platformDefault
             : LaunchMode.externalApplication,
 
-        queryParams: const {
-          'prompt': 'select_account',
-        },
+        queryParams: const {'prompt': 'select_account'},
       );
 
       if (!started) {
-        throw const AuthFailure(
-          'CANCELED',
-        );
+        throw const AuthFailure('CANCELED');
       }
 
       // On web the page normally redirects immediately. On mobile, if the
       // external auth screen is cancelled, allow a new attempt after a while.
       _googleGuardTimer?.cancel();
 
-      _googleGuardTimer =
-          Timer(
-        const Duration(seconds: 60),
-        () {
-          if (account == null && _client.auth.currentSession == null) {
-            authNotice = const AuthFailure('GOOGLE_TIMEOUT').toString();
-            _clearGoogleGuard();
-          }
-        },
-      );
+      _googleGuardTimer = Timer(const Duration(seconds: 60), () {
+        if (account == null && _client.auth.currentSession == null) {
+          authNotice = const AuthFailure('GOOGLE_TIMEOUT').toString();
+          _clearGoogleGuard();
+        }
+      });
     } catch (error) {
       _clearGoogleGuard();
 
@@ -780,9 +844,7 @@ class AuthSession extends ChangeNotifier {
   // ============================================================
 
   Future<void> signOut() async {
-    _clearGoogleGuard(
-      notify: false,
-    );
+    _clearGoogleGuard(notify: false);
 
     authNotice = null;
 

@@ -8,6 +8,7 @@ import '../services/account_data_sync_service.dart';
 import '../services/auth_session.dart';
 import '../state/ecoscan_store.dart';
 import 'auth_screen.dart';
+import 'account_settings_screen.dart';
 import 'main_shell.dart';
 
 class SessionGate extends StatefulWidget {
@@ -16,8 +17,7 @@ class SessionGate extends StatefulWidget {
   State<SessionGate> createState() => _SessionGateState();
 }
 
-class _SessionGateState extends State<SessionGate>
-    with WidgetsBindingObserver {
+class _SessionGateState extends State<SessionGate> with WidgetsBindingObserver {
   Timer? _pendingSyncTimer;
   AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
   bool _switchingUser = false;
@@ -123,10 +123,7 @@ class _SessionGateState extends State<SessionGate>
     });
   }
 
-  Future<void> _finishInitialRestore(
-    EcoScanStore store,
-    String userId,
-  ) async {
+  Future<void> _finishInitialRestore(EcoScanStore store, String userId) async {
     final restored = await _syncAccount(store, userId);
     if (!mounted || _activeRestoreUserId != userId) return;
     final auth = context.read<AuthSession>();
@@ -153,10 +150,7 @@ class _SessionGateState extends State<SessionGate>
           children: [
             CircularProgressIndicator(color: Color(0xFF9BF29E)),
             SizedBox(height: 14),
-            Text(
-              'Preparando sua conta',
-              style: TextStyle(color: Colors.white),
-            ),
+            Text('Preparando sua conta', style: TextStyle(color: Colors.white)),
           ],
         ),
       ),
@@ -173,6 +167,7 @@ class _SessionGateState extends State<SessionGate>
     if (!auth.isGuest && auth.account?.verified == false) {
       return const VerificationScreen();
     }
+    if (auth.requiresMfaChallenge) return const MfaChallengeScreen();
 
     final sessionUserId = auth.isGuest
         ? AuthSession.guestUserId
@@ -211,6 +206,25 @@ class _SessionGateState extends State<SessionGate>
         _startInitialRestore(store, sessionUserId);
       }
     }
-    return MainShell(key: ValueKey(sessionUserId));
+    final shell = MainShell(key: ValueKey(sessionUserId));
+    if (!_initialRestoreInProgress) return shell;
+    return Stack(
+      children: [
+        shell,
+        const Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: SizedBox(
+              height: 2,
+              child: LinearProgressIndicator(
+                backgroundColor: Colors.transparent,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
