@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_map_vector_tiles/flutter_map_vector_tiles.dart' as vt;
+import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -84,6 +85,34 @@ class _EcoPointsScreenState extends State<EcoPointsScreen> {
   }
 
   Future<void> _centerOnUser() async {
+    final permission = await Geolocator.checkPermission();
+    if (!mounted) return;
+    if (permission == LocationPermission.denied) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Encontrar EcoPontos próximos?'),
+          content: const Text(
+            'A localização ajuda a ordenar os EcoPontos pela distância e '
+            'centralizar o mapa perto de você. Ela só é solicitada quando '
+            'você toca em “Minha localização”. Você também pode usar o mapa '
+            'sem compartilhar sua localização.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Agora não'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Continuar'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+    }
+    if (!mounted) return;
     final controller = context.read<EcoPointController>();
     await controller.locateAndSearch();
     if (!mounted) return;
@@ -559,10 +588,23 @@ class _OpenFreeMapLayerState extends State<_OpenFreeMapLayer> {
                 height: 26,
                 child: CircularProgressIndicator(strokeWidth: 2.5),
               )
-            : FilledButton.tonalIcon(
-                onPressed: _loadStyle,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Recarregar mapa'),
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      'Não foi possível carregar o mapa. Confira sua conexão e tente novamente.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.tonalIcon(
+                    onPressed: _loadStyle,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Recarregar mapa'),
+                  ),
+                ],
               ),
       ),
     );

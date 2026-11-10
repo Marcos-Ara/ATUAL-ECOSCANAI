@@ -5,6 +5,7 @@ import '../core/app_theme.dart';
 import '../services/auth_session.dart';
 import '../widgets/eco_brand.dart';
 import '../widgets/google_sign_in_action.dart';
+import '../widgets/legal_acceptance_checkboxes.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -21,8 +22,12 @@ class _AuthScreenState extends State<AuthScreen> {
   bool _register = false;
   bool _busy = false;
   bool _obscure = true;
+  bool _termsAccepted = false;
+  bool _privacyAcknowledged = false;
   String? _message;
   bool _success = false;
+
+  bool get _hasLegalAcceptance => _termsAccepted && _privacyAcknowledged;
 
   Future<void> _run(Future<void> Function() action, {String? success}) async {
     setState(() {
@@ -63,13 +68,43 @@ class _AuthScreenState extends State<AuthScreen> {
 
   void _submit() {
     if (_busy) return;
+    if (_register && !_hasLegalAcceptance) {
+      setState(() {
+        _message =
+            'Aceite os Termos de Uso e confirme a leitura da Política de Privacidade para criar a conta.';
+      });
+      return;
+    }
     if (!_form.currentState!.validate()) return;
     final auth = context.read<AuthSession>();
     _run(
       () => _register
-          ? auth.register(_name.text, _email.text, _password.text)
+          ? auth.register(
+              _name.text,
+              _email.text,
+              _password.text,
+              termsAccepted: _termsAccepted,
+              privacyAcknowledged: _privacyAcknowledged,
+            )
           : auth.signIn(_email.text, _password.text),
     );
+  }
+
+  void _googleSignIn(AuthSession auth) {
+    if (_busy || auth.googleBusy) return;
+    if (!_hasLegalAcceptance) {
+      setState(() {
+        _register = true;
+        _termsAccepted = false;
+        _privacyAcknowledged = false;
+        _message =
+            'Antes de continuar com Google, aceite os Termos de Uso e confirme a leitura da Política de Privacidade.';
+        _success = false;
+      });
+      return;
+    }
+    auth.clearAuthNotice();
+    _run(() => auth.signInGoogle(legalDocumentsAccepted: true));
   }
 
   @override
@@ -136,8 +171,9 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     validator: (v) =>
                         v == null ||
-                            !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                                .hasMatch(v.trim())
+                            !RegExp(
+                              r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                            ).hasMatch(v.trim())
                         ? 'Digite um e-mail válido.'
                         : null,
                   ),
@@ -183,6 +219,16 @@ class _AuthScreenState extends State<AuthScreen> {
                           : null,
                       onFieldSubmitted: (_) => _submit(),
                     ),
+                    const SizedBox(height: 12),
+                    LegalAcceptanceCheckboxes(
+                      termsAccepted: _termsAccepted,
+                      privacyAcknowledged: _privacyAcknowledged,
+                      enabled: !_busy,
+                      onTermsChanged: (value) =>
+                          setState(() => _termsAccepted = value ?? false),
+                      onPrivacyChanged: (value) =>
+                          setState(() => _privacyAcknowledged = value ?? false),
+                    ),
                   ],
                   const SizedBox(height: 20),
                   FilledButton(
@@ -203,6 +249,8 @@ class _AuthScreenState extends State<AuthScreen> {
                         ? null
                         : () => setState(() {
                             _register = !_register;
+                            _termsAccepted = false;
+                            _privacyAcknowledged = false;
                             _message = null;
                             _form.currentState?.reset();
                           }),
@@ -215,17 +263,29 @@ class _AuthScreenState extends State<AuthScreen> {
                       onPressed: _busy
                           ? null
                           : () {
-                              if (!_email.text.contains('@')) {
+                              final email = _email.text.trim();
+                              if (email.isEmpty) {
                                 setState(
-                                  () => _message = 'Digite seu e-mail acima para receber o link.',
+                                  () => _message =
+                                      'Digite seu e-mail acima para receber o link.',
+                                );
+                                return;
+                              }
+                              if (!RegExp(
+                                r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                              ).hasMatch(email)) {
+                                setState(
+                                  () => _message =
+                                      'Digite um e-mail válido para receber o link.',
                                 );
                                 return;
                               }
                               _run(
-                                () => context
-                                    .read<AuthSession>()
-                                    .resetPassword(_email.text),
-                                success: 'Se houver uma conta com esse e-mail, você receberá o link de recuperação.',
+                                () => context.read<AuthSession>().resetPassword(
+                                  email,
+                                ),
+                                success:
+                                    'Se houver uma conta com esse e-mail, você receberá o link de recuperação.',
                               );
                             },
                       child: const Text('Recuperar Senha'),
@@ -251,8 +311,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           busy: _busy || auth.googleBusy,
                           ready: auth.googleReady,
                           onPressed: () {
-                            auth.clearAuthNotice();
-                            _run(auth.signInGoogle);
+                            _googleSignIn(auth);
                           },
                         ),
                         const SizedBox(height: 10),
@@ -375,9 +434,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
                 child: const Text('Reenviar e-mail'),
               ),
               TextButton(
-                onPressed: _busy
-                    ? null
-                    : context.read<AuthSession>().signOut,
+                onPressed: _busy ? null : context.read<AuthSession>().signOut,
                 child: const Text('Sair'),
               ),
               if (_message != null)
@@ -412,8 +469,12 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
   }
 
   Future<void> _save() async {
+    if (_busy) return;
     if (_password.text.length < 6 || _password.text != _confirmation.text) {
-      setState(() => _message = 'Use pelo menos 6 caracteres e confirme a mesma senha.');
+      setState(
+        () =>
+            _message = 'Use pelo menos 6 caracteres e confirme a mesma senha.',
+      );
       return;
     }
     setState(() {
@@ -421,12 +482,16 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
       _message = null;
     });
     try {
-      await context.read<AuthSession>().completePasswordRecovery(_password.text);
+      await context.read<AuthSession>().completePasswordRecovery(
+        _password.text,
+      );
     } catch (error) {
       if (mounted) {
-        setState(() => _message = error is AuthFailure
-            ? error.toString()
-            : 'Não foi possível atualizar a senha.');
+        setState(
+          () => _message = error is AuthFailure
+              ? error.toString()
+              : 'Não foi possível atualizar a senha.',
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -466,7 +531,11 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
                     prefixIcon: const Icon(Icons.lock_outline),
                     suffixIcon: IconButton(
                       onPressed: () => setState(() => _obscure = !_obscure),
-                      icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                      icon: Icon(
+                        _obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
                     ),
                   ),
                 ),
@@ -474,7 +543,9 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
                 TextField(
                   controller: _confirmation,
                   obscureText: _obscure,
-                  decoration: const InputDecoration(labelText: 'Confirmar nova senha'),
+                  decoration: const InputDecoration(
+                    labelText: 'Confirmar nova senha',
+                  ),
                   onSubmitted: (_) {
                     if (!_busy) _save();
                   },

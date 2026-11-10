@@ -56,6 +56,15 @@ class ControlledScan extends ScanService {
   Future<void> close() async { closed = true; }
 }
 
+Future<void> acceptCameraPurpose(WidgetTester tester) async {
+  // ScannerScreen now shows an in-app camera-purpose notice before opening
+  // the camera. Resolve it explicitly so these tests exercise the scanner.
+  await tester.pump(const Duration(milliseconds: 100));
+  expect(find.text('Usar a câmera?'), findsOneWidget);
+  await tester.tap(find.text('Continuar'));
+  await tester.pump();
+}
+
 void main() {
   testWidgets('fotografar mantém o scanner no modo ao vivo', (tester) async {
     final previous = CameraPlatform.instance;
@@ -73,6 +82,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: Scaffold(body: ScannerScreen(scanner: scan))),
     );
+    await acceptCameraPurpose(tester);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.ensureVisible(find.text('Fotografar'));
     await tester.tap(find.text('Fotografar'));
@@ -110,6 +120,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: ScannerScreen(scanner: scan))));
+    await acceptCameraPurpose(tester);
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 900));
     expect(camera.captures, 1);

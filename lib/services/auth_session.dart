@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/backend_config.dart';
+import '../legal/legal_document_versions.dart';
 import 'firebase_account_backup_service.dart';
 import 'firebase_session_bridge.dart';
 
@@ -65,9 +67,15 @@ class AuthFailure implements Exception {
     'WEAK_PASSWORD' => 'Use uma senha com pelo menos 6 caracteres.',
     'TOO_MANY_REQUESTS' => 'Muitas tentativas. Aguarde e tente novamente.',
     'EMAIL_NOT_CONFIRMED' => 'Confirme seu e-mail antes de entrar.',
+    'LEGAL_ACCEPTANCE_REQUIRED' =>
+      'Leia a Política de Privacidade e aceite os Termos de Uso para continuar.',
     'EMAIL_DELIVERY_NOT_CONFIGURED' =>
       'O Supabase não conseguiu enviar o e-mail. Configure um SMTP para enviar mensagens a esse endereço.',
     'EMAIL_IN_USE' => 'Esse e-mail já está vinculado a outra conta.',
+    'REAUTHENTICATION_NEEDED' =>
+      'Peça um novo código de verificação por e-mail e tente novamente.',
+    'REAUTHENTICATION_INVALID' =>
+      'O código de verificação está incorreto ou expirou. Peça outro código.',
     'SESSION_EXPIRED' => 'Sua sessão expirou. Entre novamente.',
     'PROFILE_SAVE' =>
       'Não foi possível salvar o nome no perfil da conta. Tente novamente.',
@@ -90,6 +98,8 @@ class AuthFailure implements Exception {
 
 class AuthSession extends ChangeNotifier {
   static const guestUserId = 'guest-local';
+  static const _pendingGoogleLegalAcceptanceKey =
+      'ecoscan.legal.pending_google_acceptance.v1';
 
   // ============================================================
   // REDIRECT DO APP MOBILE
@@ -131,6 +141,7 @@ class AuthSession extends ChangeNotifier {
 
         if (data.event == AuthChangeEvent.signedIn) {
           authNotice = null;
+          unawaited(_recordPendingGoogleLegalAcceptance());
         }
 
         // A completed auth event means any pending Google launch is over.
@@ -226,6 +237,9 @@ class AuthSession extends ChangeNotifier {
   String? authNotice;
 
   bool googleBusy = false;
+  bool _signOutInProgress = false;
+
+  bool get signOutInProgress => _signOutInProgress;
 
   bool passwordRecovery = false;
 
@@ -255,6 +269,55 @@ class AuthSession extends ChangeNotifier {
     return user.identities?.any((identity) => identity.provider == 'email') ==
             true ||
         user.appMetadata['provider'] == 'email';
+  }
+
+  bool get needsLegalAcceptance {
+    if (account == null || isGuest) return false;
+    final metadata =
+        _client.auth.currentUser?.userMetadata ?? const <String, dynamic>{};
+    return metadata['legal_terms_version'] != LegalDocumentVersions.terms ||
+        metadata['legal_privacy_version'] != LegalDocumentVersions.privacy;
+  }
+
+  Map<String, dynamic> _legalAcceptanceMetadata() => {
+    'legal_terms_version': LegalDocumentVersions.terms,
+    'legal_privacy_version': LegalDocumentVersions.privacy,
+  };
+
+  Future<void> acceptLegalDocuments() async {
+    if (_client.auth.currentUser == null) {
+      throw const AuthFailure('AUTH', 'Entre na sua conta para continuar.');
+    }
+    try {
+      final response = await _client.auth.updateUser(
+        UserAttributes(data: _legalAcceptanceMetadata()),
+      );
+      _applyUser(response.user ?? _client.auth.currentUser);
+      notifyListeners();
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
+  Future<void> _recordPendingGoogleLegalAcceptance() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (preferences.getBool(_pendingGoogleLegalAcceptanceKey) != true) {
+        return;
+      }
+      final user = _client.auth.currentUser;
+      if (user == null) return;
+      final response = await _client.auth.updateUser(
+        UserAttributes(data: _legalAcceptanceMetadata()),
+      );
+      _applyUser(response.user ?? _client.auth.currentUser);
+      await preferences.remove(_pendingGoogleLegalAcceptanceKey);
+      notifyListeners();
+    } catch (_) {
+      authNotice =
+          'Confirme os Termos de Uso e a leitura da Política de Privacidade para continuar.';
+      notifyListeners();
+    }
   }
 
   /// A verified second factor requires a one-time code before opening the app.
@@ -463,6 +526,13 @@ class AuthSession extends ChangeNotifier {
       if (message.contains('session') || message.contains('jwt')) {
         return const AuthFailure('SESSION_EXPIRED');
       }
+      if (message.contains('reauthentication_needed')) {
+        return const AuthFailure('REAUTHENTICATION_NEEDED');
+      }
+      if (message.contains('reauthentication_not_valid') ||
+          message.contains('invalid reauthentication')) {
+        return const AuthFailure('REAUTHENTICATION_INVALID');
+      }
 
       return AuthFailure('AUTH', error.message);
     }
@@ -527,7 +597,16 @@ class AuthSession extends ChangeNotifier {
   // CADASTRO
   // ============================================================
 
-  Future<void> register(String name, String email, String password) async {
+  Future<void> register(
+    String name,
+    String email,
+    String password, {
+    required bool termsAccepted,
+    required bool privacyAcknowledged,
+  }) async {
+    if (!termsAccepted || !privacyAcknowledged) {
+      throw const AuthFailure('LEGAL_ACCEPTANCE_REQUIRED');
+    }
     guestMode = false;
 
     authNotice = null;
@@ -539,7 +618,7 @@ class AuthSession extends ChangeNotifier {
         email: normalizedEmail,
         password: password,
         emailRedirectTo: _redirectUrl,
-        data: {'full_name': name.trim()},
+        data: {'full_name': name.trim(), ..._legalAcceptanceMetadata()},
       );
 
       final user = response.user;
@@ -702,10 +781,29 @@ class AuthSession extends ChangeNotifier {
   // ALTERAR SENHA
   // ============================================================
 
-  Future<void> changePassword(String current, String next) async {
+  Future<void> requestPasswordChangeVerification() async {
+    try {
+      if (_client.auth.currentUser == null) {
+        throw const AuthFailure('SESSION_EXPIRED');
+      }
+      await _client.auth.reauthenticate();
+    } catch (error) {
+      throw _failureFor(error);
+    }
+  }
+
+  Future<void> changePassword(
+    String current,
+    String next, {
+    required String emailVerificationCode,
+  }) async {
     try {
       final response = await _client.auth.updateUser(
-        UserAttributes(password: next, currentPassword: current),
+        UserAttributes(
+          password: next,
+          currentPassword: current,
+          nonce: emailVerificationCode.trim(),
+        ),
       );
 
       _applyUser(response.user);
@@ -718,13 +816,16 @@ class AuthSession extends ChangeNotifier {
 
   /// Adds the email/password sign-in method to an authenticated provider
   /// account. This keeps Google and password sign-in on the same Supabase UID.
-  Future<void> setInitialPassword(String next) async {
+  Future<void> setInitialPassword(
+    String next, {
+    required String emailVerificationCode,
+  }) async {
     if (next.length < 6) throw const AuthFailure('WEAK_PASSWORD');
     final user = _client.auth.currentUser;
     if (user == null) throw const AuthFailure('SESSION_EXPIRED');
     try {
       final response = await _client.auth.updateUser(
-        UserAttributes(password: next),
+        UserAttributes(password: next, nonce: emailVerificationCode.trim()),
       );
       _applyUser(response.user ?? user);
       notifyListeners();
@@ -779,7 +880,10 @@ class AuthSession extends ChangeNotifier {
   // LOGIN GOOGLE
   // ============================================================
 
-  Future<void> signInGoogle() async {
+  Future<void> signInGoogle({required bool legalDocumentsAccepted}) async {
+    if (!legalDocumentsAccepted) {
+      throw const AuthFailure('LEGAL_ACCEPTANCE_REQUIRED');
+    }
     guestMode = false;
 
     // Prevent two OAuth requests from being launched by a double click or a
@@ -801,6 +905,8 @@ class AuthSession extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool(_pendingGoogleLegalAcceptanceKey, true);
       final started = await _client.auth.signInWithOAuth(
         OAuthProvider.google,
 
@@ -819,6 +925,7 @@ class AuthSession extends ChangeNotifier {
       );
 
       if (!started) {
+        await preferences.remove(_pendingGoogleLegalAcceptanceKey);
         throw const AuthFailure('CANCELED');
       }
 
@@ -844,6 +951,9 @@ class AuthSession extends ChangeNotifier {
   // ============================================================
 
   Future<void> signOut() async {
+    if (_signOutInProgress) return;
+    _signOutInProgress = true;
+    notifyListeners();
     _clearGoogleGuard(notify: false);
 
     authNotice = null;
@@ -853,6 +963,7 @@ class AuthSession extends ChangeNotifier {
 
       account = null;
       _pendingEmailChange = null;
+      _signOutInProgress = false;
 
       notifyListeners();
 
@@ -862,6 +973,11 @@ class AuthSession extends ChangeNotifier {
     try {
       await _client.auth.signOut();
     } catch (error) {
+      try {
+        await _client.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {
+        // Keep clearing local session state even if the SDK cannot persist it.
+      }
       throw _failureFor(error);
     } finally {
       try {
@@ -870,9 +986,36 @@ class AuthSession extends ChangeNotifier {
       account = null;
       _pendingVerificationEmail = null;
       _pendingEmailChange = null;
+      _signOutInProgress = false;
 
       notifyListeners();
     }
+  }
+
+  /// Clears local auth providers after the server has deleted the account.
+  Future<void> clearLocalSessionAfterAccountDeletion() =>
+      clearLocalAuthSession();
+
+  /// Clears local auth providers when the user must sign in again.
+  Future<void> clearLocalAuthSession() async {
+    _clearGoogleGuard(notify: false);
+    authNotice = null;
+    guestMode = false;
+    try {
+      await _client.auth.signOut(scope: SignOutScope.local);
+    } catch (_) {
+      // The server may already have invalidated the account session.
+    }
+    try {
+      await FirebaseSessionBridge.syncCurrentSession();
+    } catch (_) {
+      // Local Supabase sign-out must not be undone by Firebase cleanup errors.
+    }
+    account = null;
+    _pendingVerificationEmail = null;
+    _pendingEmailChange = null;
+    _signOutInProgress = false;
+    notifyListeners();
   }
 
   @override

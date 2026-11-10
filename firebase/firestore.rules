@@ -1,17 +1,8 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function ownsUser(userId) {
-      return request.auth != null && request.auth.uid == userId;
-    }
-
-    // One replaceable document per user. History and image files remain in
-    // Supabase; the Firebase client cannot create an event history.
-    match /users/{userId}/state/latest_action {
-      allow read, create, update: if ownsUser(userId);
-      allow delete: if false;
-    }
-
+    // Account data is stored in Supabase. Client Firestore access is disabled;
+    // publish these rules to block access from old Firebase ID tokens too.
     match /{document=**} {
       allow read, write: if false;
     }

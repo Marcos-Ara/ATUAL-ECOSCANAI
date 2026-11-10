@@ -1,11 +1,11 @@
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { decodeJwtPayload, firebaseSessionClaims } from './authz.mjs';
+import { corsDecision } from '../_shared/cors.mjs';
 
-const jsonResponse = (body: unknown, status = 200) =>
+const jsonResponse = (
+  body: unknown,
+  status = 200,
+  corsHeaders: Record<string, string>,
+) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -32,14 +32,19 @@ const privateKeyBytes = (pem: string) => {
 };
 
 Deno.serve(async (request) => {
+  const cors = corsDecision(
+    request.headers.get('Origin'),
+    Deno.env.get('CORS_ALLOWED_ORIGINS') ?? '',
+  );
+  if (!cors.allowed) return new Response(null, { status: 403, headers: cors.headers });
   if (request.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { headers: cors.headers });
   }
-  if (request.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
+  if (request.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405, cors.headers);
 
   const authorization = request.headers.get("Authorization") ?? "";
   const match = authorization.match(/^Bearer\s+(.+)$/i);
-  if (!match) return jsonResponse({ error: "missing_supabase_session" }, 401);
+  if (!match) return jsonResponse({ error: "missing_supabase_session" }, 401, cors.headers);
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   let injectedPublishableKey = "";
@@ -54,7 +59,7 @@ Deno.serve(async (request) => {
   const serviceAccountJson = Deno.env.get("FIREBASE_SERVICE_ACCOUNT");
   const expectedProject = Deno.env.get("FIREBASE_PROJECT_ID") ?? "ecoscanai-66682";
   if (!supabaseUrl || !supabaseKey || !serviceAccountJson) {
-    return jsonResponse({ error: "server_not_configured" }, 503);
+    return jsonResponse({ error: "server_not_configured" }, 503, cors.headers);
   }
 
   try {
@@ -64,16 +69,26 @@ Deno.serve(async (request) => {
         Authorization: `Bearer ${match[1]}`,
       },
     });
-    if (!userResponse.ok) return jsonResponse({ error: "invalid_supabase_session" }, 401);
+    if (!userResponse.ok) return jsonResponse({ error: "invalid_supabase_session" }, 401, cors.headers);
 
     const user = await userResponse.json();
     if (typeof user.id !== "string" || !user.id) {
-      return jsonResponse({ error: "invalid_supabase_user" }, 401);
+      return jsonResponse({ error: "invalid_supabase_user" }, 401, cors.headers);
+    }
+    let claims: Record<string, unknown>;
+    try {
+      claims = decodeJwtPayload(match[1]);
+    } catch (_) {
+      return jsonResponse({ error: "invalid_supabase_session" }, 401, cors.headers);
+    }
+    const firebaseClaims = firebaseSessionClaims(user, claims);
+    if (!firebaseClaims) {
+      return jsonResponse({ error: "mfa_required" }, 403, cors.headers);
     }
 
     const serviceAccount = JSON.parse(serviceAccountJson);
     if (serviceAccount.project_id !== expectedProject) {
-      return jsonResponse({ error: "firebase_project_mismatch" }, 500);
+      return jsonResponse({ error: "firebase_project_mismatch" }, 500, cors.headers);
     }
     const now = Math.floor(Date.now() / 1000);
     const unsigned = `${encodeJson({ alg: "RS256", typ: "JWT" })}.${encodeJson({
@@ -83,7 +98,7 @@ Deno.serve(async (request) => {
       iat: now,
       exp: now + 3600,
       uid: user.id,
-      claims: { supabase_uid: user.id },
+      claims: firebaseClaims,
     })}`;
 
     const key = await crypto.subtle.importKey(
@@ -98,9 +113,9 @@ Deno.serve(async (request) => {
       key,
       new TextEncoder().encode(unsigned),
     );
-    return jsonResponse({ customToken: `${unsigned}.${base64Url(new Uint8Array(signature))}` });
+    return jsonResponse({ customToken: `${unsigned}.${base64Url(new Uint8Array(signature))}` }, 200, cors.headers);
   } catch (_error) {
     // Never return credential material or raw authentication tokens to clients.
-    return jsonResponse({ error: "firebase_session_creation_failed" }, 500);
+    return jsonResponse({ error: "firebase_session_creation_failed" }, 500, cors.headers);
   }
 });

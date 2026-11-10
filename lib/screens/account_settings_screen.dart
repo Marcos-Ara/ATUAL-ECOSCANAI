@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/auth_session.dart';
+import 'account_deletion_screen.dart';
 
 class AccountSettingsScreen extends StatelessWidget {
   const AccountSettingsScreen({super.key});
@@ -96,6 +97,14 @@ class AccountSettingsScreen extends StatelessWidget {
                         _open(context, const TwoStepVerificationScreen()),
                   ),
                 ]),
+                _group(context, 'Dados e privacidade', [
+                  _row(
+                    icon: Icons.delete_forever_outlined,
+                    title: 'Excluir conta e dados',
+                    subtitle: 'Remover a conta permanentemente',
+                    onTap: () => _open(context, const AccountDeletionScreen()),
+                  ),
+                ]),
                 const SizedBox(height: 14),
                 Text(
                   'As alterações de e-mail e segurança são processadas pelo Supabase Auth. O EcoScan não guarda sua senha nem o segredo do app autenticador.',
@@ -129,6 +138,7 @@ class _AccountInformationScreenState extends State<AccountInformationScreen> {
   }
 
   Future<void> _changeEmail() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _message = null;
@@ -228,28 +238,36 @@ class PasswordSettingsScreen extends StatefulWidget {
 
 class _PasswordSettingsScreenState extends State<PasswordSettingsScreen> {
   final _currentPassword = TextEditingController();
+  final _emailCode = TextEditingController();
   final _newPassword = TextEditingController();
   final _confirmPassword = TextEditingController();
   bool _busy = false;
   bool _showPassword = false;
+  bool _verificationSent = false;
   String? _message;
   bool _error = false;
 
   @override
   void dispose() {
     _currentPassword.dispose();
+    _emailCode.dispose();
     _newPassword.dispose();
     _confirmPassword.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
+    if (_busy) return;
     final auth = context.read<AuthSession>();
     if ((auth.hasEmailPassword && _currentPassword.text.isEmpty) ||
+        !_verificationSent ||
+        _emailCode.text.trim().isEmpty ||
         _newPassword.text.length < 6 ||
         _newPassword.text != _confirmPassword.text) {
       setState(() {
-        _message = auth.hasEmailPassword
+        _message = !_verificationSent || _emailCode.text.trim().isEmpty
+            ? 'Peça e informe o código enviado ao seu e-mail antes de alterar a senha.'
+            : auth.hasEmailPassword
             ? 'Informe a senha atual e confirme uma nova senha com pelo menos 6 caracteres.'
             : 'Confirme uma senha com pelo menos 6 caracteres.';
         _error = true;
@@ -262,14 +280,23 @@ class _PasswordSettingsScreenState extends State<PasswordSettingsScreen> {
     });
     try {
       if (auth.hasEmailPassword) {
-        await auth.changePassword(_currentPassword.text, _newPassword.text);
+        await auth.changePassword(
+          _currentPassword.text,
+          _newPassword.text,
+          emailVerificationCode: _emailCode.text,
+        );
       } else {
-        await auth.setInitialPassword(_newPassword.text);
+        await auth.setInitialPassword(
+          _newPassword.text,
+          emailVerificationCode: _emailCode.text,
+        );
       }
       if (!mounted) return;
       _currentPassword.clear();
+      _emailCode.clear();
       _newPassword.clear();
       _confirmPassword.clear();
+      _verificationSent = false;
       setState(() {
         _message = auth.hasEmailPassword
             ? 'Senha atualizada.'
@@ -289,7 +316,37 @@ class _PasswordSettingsScreenState extends State<PasswordSettingsScreen> {
     }
   }
 
+  Future<void> _sendVerificationCode(String email) async {
+    if (_busy) return;
+    final auth = context.read<AuthSession>();
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      await auth.requestPasswordChangeVerification();
+      if (!mounted) return;
+      setState(() {
+        _verificationSent = true;
+        _message =
+            'Enviamos um código para $email. Confira também a caixa de spam.';
+        _error = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _message = error is AuthFailure
+            ? error.toString()
+            : 'Não foi possível enviar o código agora. Tente novamente.';
+        _error = true;
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _sendRecoveryLink(String email) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _message = null;
@@ -334,6 +391,52 @@ class _PasswordSettingsScreenState extends State<PasswordSettingsScreen> {
                 ? 'Use uma senha forte que você não utilize em outros serviços.'
                 : 'Sua conta foi criada com um provedor. Defina uma senha para entrar com e-mail sem criar outro perfil.',
           ),
+          const SizedBox(height: 18),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Confirmar que é você',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  Text('Enviaremos um código de segurança para $email.'),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _busy || email.isEmpty
+                        ? null
+                        : () => _sendVerificationCode(email),
+                    icon: const Icon(Icons.mark_email_read_outlined),
+                    label: Text(
+                      _verificationSent
+                          ? 'Reenviar código por e-mail'
+                          : 'Enviar código por e-mail',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_verificationSent) ...[
+            const SizedBox(height: 14),
+            TextField(
+              controller: _emailCode,
+              enabled: !_busy,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.next,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(8),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Código recebido por e-mail',
+                prefixIcon: Icon(Icons.mark_email_unread_outlined),
+              ),
+            ),
+          ],
           if (hasPassword) ...[
             const SizedBox(height: 20),
             TextField(
@@ -383,8 +486,12 @@ class _PasswordSettingsScreenState extends State<PasswordSettingsScreen> {
           ),
           const SizedBox(height: 18),
           FilledButton(
-            onPressed: _busy ? null : _save,
-            child: Text(hasPassword ? 'Atualizar senha' : 'Definir senha'),
+            onPressed: _busy || !_verificationSent ? null : _save,
+            child: Text(
+              hasPassword
+                  ? 'Confirmar e atualizar senha'
+                  : 'Confirmar e definir senha',
+            ),
           ),
           if (hasPassword && email.isNotEmpty)
             TextButton(
@@ -415,7 +522,8 @@ class TwoStepVerificationScreen extends StatefulWidget {
 
 class _TwoStepVerificationScreenState extends State<TwoStepVerificationScreen> {
   List<Factor> _factors = const [];
-  bool _loading = true;
+  bool _loading = false;
+  bool _factorsLoaded = false;
   bool _busy = false;
   String? _message;
   bool _error = false;
@@ -427,7 +535,12 @@ class _TwoStepVerificationScreenState extends State<TwoStepVerificationScreen> {
   }
 
   Future<void> _loadFactors() async {
-    setState(() => _loading = true);
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _message = null;
+      _error = false;
+    });
     try {
       final factors = await context
           .read<AuthSession>()
@@ -435,11 +548,14 @@ class _TwoStepVerificationScreenState extends State<TwoStepVerificationScreen> {
       if (!mounted) return;
       setState(() {
         _factors = factors;
+        _factorsLoaded = true;
         _message = null;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
+        _factors = const [];
+        _factorsLoaded = false;
         _message = error is AuthFailure
             ? error.toString()
             : 'Não foi possível carregar seus autenticadores.';
@@ -451,6 +567,7 @@ class _TwoStepVerificationScreenState extends State<TwoStepVerificationScreen> {
   }
 
   Future<void> _addAuthenticator() async {
+    if (_busy) return;
     final auth = context.read<AuthSession>();
     setState(() {
       _busy = true;
@@ -487,6 +604,7 @@ class _TwoStepVerificationScreenState extends State<TwoStepVerificationScreen> {
   }
 
   Future<void> _removeAuthenticator(Factor factor) async {
+    if (_busy) return;
     final remove = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -575,6 +693,12 @@ class _TwoStepVerificationScreenState extends State<TwoStepVerificationScreen> {
           const SizedBox(height: 18),
           if (_loading)
             const Center(child: CircularProgressIndicator())
+          else if (!_factorsLoaded)
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _loadFactors,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Tentar carregar novamente'),
+            )
           else if (enabled) ...[
             Text(
               'Apps autenticadores',
@@ -648,6 +772,7 @@ class _TotpEnrollmentScreenState extends State<TotpEnrollmentScreen> {
   }
 
   Future<void> _verify() async {
+    if (_busy) return;
     final code = _code.text.trim();
     if (!RegExp(r'^\d{6}$').hasMatch(code)) {
       setState(() => _message = 'Digite o código atual de seis dígitos.');
@@ -755,7 +880,8 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
   List<Factor> _factors = const [];
   String? _factorId;
   String? _message;
-  bool _loading = true;
+  bool _loading = false;
+  bool _loadFailed = false;
   bool _busy = false;
 
   @override
@@ -771,6 +897,11 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
   }
 
   Future<void> _loadFactors() async {
+    if (_loading || _busy) return;
+    setState(() {
+      _loading = true;
+      _message = null;
+    });
     try {
       final factors = await context
           .read<AuthSession>()
@@ -780,6 +911,7 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
         _factors = factors;
         _factorId = factors.isEmpty ? null : factors.first.id;
         _loading = false;
+        _loadFailed = false;
         if (factors.isEmpty) {
           _message =
               'Não foi possível localizar o autenticador desta conta. Entre novamente ou procure o suporte do projeto.';
@@ -788,7 +920,10 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
+        _factors = const [];
+        _factorId = null;
         _loading = false;
+        _loadFailed = true;
         _message =
             'Não foi possível carregar seu autenticador. Confira a internet e tente novamente.';
       });
@@ -796,6 +931,7 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
   }
 
   Future<void> _verify() async {
+    if (_busy) return;
     final code = _code.text.trim();
     if (_factorId == null || !RegExp(r'^\d{6}$').hasMatch(code)) {
       setState(() => _message = 'Digite o código atual de seis dígitos.');
@@ -911,6 +1047,14 @@ class _MfaChallengeScreenState extends State<MfaChallengeScreen> {
             if (_message != null) ...[
               const SizedBox(height: 14),
               _SettingsMessage(_message!, error: true),
+            ],
+            if (_loadFailed) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _loading || _busy ? null : _loadFactors,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Tentar carregar novamente'),
+              ),
             ],
           ],
         ),

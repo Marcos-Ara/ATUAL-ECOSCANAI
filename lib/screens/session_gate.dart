@@ -9,6 +9,7 @@ import '../services/auth_session.dart';
 import '../state/ecoscan_store.dart';
 import 'auth_screen.dart';
 import 'account_settings_screen.dart';
+import 'legal_acceptance_screen.dart';
 import 'main_shell.dart';
 
 class SessionGate extends StatefulWidget {
@@ -168,6 +169,9 @@ class _SessionGateState extends State<SessionGate> with WidgetsBindingObserver {
       return const VerificationScreen();
     }
     if (auth.requiresMfaChallenge) return const MfaChallengeScreen();
+    if (!auth.isGuest && auth.needsLegalAcceptance) {
+      return const LegalAcceptanceScreen();
+    }
 
     final sessionUserId = auth.isGuest
         ? AuthSession.guestUserId

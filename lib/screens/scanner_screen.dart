@@ -58,6 +58,7 @@ class ScannerScreenState extends State<ScannerScreen>
   Future<void>? _scanTask;
   Timer? _liveTimer;
   bool _active = true;
+  bool _cameraPurposeAccepted = false;
   bool _selecting = false;
   bool _loading = true;
   bool _busy = false;
@@ -113,7 +114,52 @@ class ScannerScreenState extends State<ScannerScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_warmup());
-    unawaited(_boot());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_boot());
+    });
+  }
+
+  Future<bool> _ensureCameraPurposeAccepted() async {
+    if (_cameraPurposeAccepted) return true;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Usar a câmera?'),
+        content: const Text(
+          'A câmera é usada enquanto o scanner está aberto para identificar '
+          'resíduos. A prévia é processada para mostrar uma sugestão e não é '
+          'salva automaticamente. Você pode escolher uma foto da galeria em '
+          'vez de permitir a câmera.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Agora não'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
+    );
+    _cameraPurposeAccepted = accepted == true;
+    return _cameraPurposeAccepted;
+  }
+
+  Future<void> _retryCamera() async {
+    if (!await _ensureCameraPurposeAccepted() || !mounted) return;
+    if (_useNativeYoloView) {
+      setState(() {
+        _cameraError = null;
+        _preparingAi = true;
+        _liveModelReady = false;
+        _revision++;
+      });
+      unawaited(_resumeNativeLiveCamera());
+    } else {
+      await _openCamera();
+    }
   }
 
   Future<void> _warmup() async {
@@ -177,11 +223,7 @@ class ScannerScreenState extends State<ScannerScreen>
   }
 
   void _applyQueuedLiveReturn() {
-    if (!_returnToLiveRequested ||
-        !mounted ||
-        _busy ||
-        _saving ||
-        _selecting) {
+    if (!_returnToLiveRequested || !mounted || _busy || _saving || _selecting) {
       return;
     }
     _returnToLiveRequested = false;
@@ -206,6 +248,16 @@ class ScannerScreenState extends State<ScannerScreen>
       } catch (_) {}
     }
     if (!mounted) return;
+    if (!await _ensureCameraPurposeAccepted()) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _cameraError =
+              'A câmera não foi iniciada. Você ainda pode escolher uma foto; use “Tentar novamente” para rever a permissão.';
+        });
+      }
+      return;
+    }
     if (_useNativeYoloView) {
       setState(() => _loading = false);
     } else {
@@ -244,7 +296,7 @@ class ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<void> _resumeNativeLiveCamera() async {
-    if (!_active || _selecting || !_live) return;
+    if (!_cameraPurposeAccepted || !_active || _selecting || !_live) return;
     try {
       await _liveYoloController.resume();
     } catch (_) {
@@ -281,6 +333,7 @@ class ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<void> _openCamera({bool switchLens = false}) {
+    if (!_cameraPurposeAccepted) return Future<void>.value();
     if (_useNativeYoloView) {
       if (mounted) setState(() => _loading = false);
       return Future.value();
@@ -354,7 +407,9 @@ class ScannerScreenState extends State<ScannerScreen>
             await camera.setExposureMode(ExposureMode.auto);
             _maxExposure = await camera.getMaxExposureOffset();
             if (_maxExposure > 0) {
-              await camera.setExposureOffset(((_brightness - 1) * 2).clamp(0, _maxExposure));
+              await camera.setExposureOffset(
+                ((_brightness - 1) * 2).clamp(0, _maxExposure),
+              );
             }
           } catch (_) {}
           try {
@@ -461,9 +516,13 @@ class ScannerScreenState extends State<ScannerScreen>
     try {
       // Primeiro captura o frame enquanto a câmera está ativa. Depois pausamos o
       // stream durante a inferência única para não disputar GPU com o YOLOView.
-      final captured = await _liveYoloController.capturePhoto(withOverlays: false);
+      final captured = await _liveYoloController.capturePhoto(
+        withOverlays: false,
+      );
       if (captured == null || captured.isEmpty) {
-        throw const FormatException('Não foi possível capturar a imagem da câmera.');
+        throw const FormatException(
+          'Não foi possível capturar a imagem da câmera.',
+        );
       }
       final bytes = _cropCapturedImageToVisibleZoom(captured);
       final temp = await getTemporaryDirectory();
@@ -514,9 +573,7 @@ class ScannerScreenState extends State<ScannerScreen>
     final action = await showDialog<_CaptureResultAction>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(
-          result.isKnown ? 'Resultado da foto' : 'Foto analisada',
-        ),
+        title: Text(result.isKnown ? 'Resultado da foto' : 'Foto analisada'),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420, maxHeight: 540),
           child: SingleChildScrollView(
@@ -551,24 +608,22 @@ class ScannerScreenState extends State<ScannerScreen>
         ),
         actions: [
           TextButton.icon(
-            onPressed: () => Navigator.of(dialogContext).pop(
-              _CaptureResultAction.correct,
-            ),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_CaptureResultAction.correct),
             icon: const Icon(Icons.edit_outlined),
             label: const Text('Objeto errado? Corrigir'),
           ),
           if (result.isKnown)
             FilledButton.icon(
-              onPressed: () => Navigator.of(dialogContext).pop(
-                _CaptureResultAction.save,
-              ),
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(_CaptureResultAction.save),
               icon: const Icon(Icons.bookmark_add_outlined),
               label: const Text('Salvar detecção'),
             ),
           FilledButton.icon(
-            onPressed: () => Navigator.of(dialogContext).pop(
-              _CaptureResultAction.continueScanning,
-            ),
+            onPressed: () => Navigator.of(
+              dialogContext,
+            ).pop(_CaptureResultAction.continueScanning),
             icon: const Icon(Icons.center_focus_strong),
             label: const Text('Continuar escaneando'),
           ),
@@ -596,18 +651,20 @@ class ScannerScreenState extends State<ScannerScreen>
     final targetRevision = _targetRevision;
     _processingLiveDetections = true;
     try {
-      final detections = _detectionsInVisibleZoom(raw
-          .map(
-            (item) => ObjectDetection(
-              label: item.className,
-              confidence: item.confidence.clamp(0.0, 1.0).toDouble(),
-              normalizedBox: item.normalizedBox,
-              backend: 'yoloe-26n-live',
-              classIndex: item.classIndex,
-            ),
-          )
-          .where((item) => item.isValid)
-          .toList(growable: false));
+      final detections = _detectionsInVisibleZoom(
+        raw
+            .map(
+              (item) => ObjectDetection(
+                label: item.className,
+                confidence: item.confidence.clamp(0.0, 1.0).toDouble(),
+                normalizedBox: item.normalizedBox,
+                backend: 'yoloe-26n-live',
+                classIndex: item.classIndex,
+              ),
+            )
+            .where((item) => item.isValid)
+            .toList(growable: false),
+      );
 
       final pinned = _userSelectedDetection;
       if (pinned != null) {
@@ -696,22 +753,25 @@ class ScannerScreenState extends State<ScannerScreen>
     final scale = _zoom;
     final margin = (1 - 1 / scale) / 2;
     final visible = Rect.fromLTRB(margin, margin, 1 - margin, 1 - margin);
-    return detections.map((detection) {
-      final box = detection.normalizedBox;
-      // A box whose center is outside the visible crop is outside the zoomed
-      // camera view, even if its edge overlaps the crop slightly.
-      if (!visible.contains(box.center)) return null;
-      final clipped = box.intersect(visible);
-      if (clipped.isEmpty) return null;
-      final mapped = Rect.fromLTRB(
-        ((clipped.left - margin) * scale).clamp(0.0, 1.0).toDouble(),
-        ((clipped.top - margin) * scale).clamp(0.0, 1.0).toDouble(),
-        ((clipped.right - margin) * scale).clamp(0.0, 1.0).toDouble(),
-        ((clipped.bottom - margin) * scale).clamp(0.0, 1.0).toDouble(),
-      );
-      if (mapped.isEmpty) return null;
-      return detection.copyWith(normalizedBox: mapped);
-    }).whereType<ObjectDetection>().toList(growable: false);
+    return detections
+        .map((detection) {
+          final box = detection.normalizedBox;
+          // A box whose center is outside the visible crop is outside the zoomed
+          // camera view, even if its edge overlaps the crop slightly.
+          if (!visible.contains(box.center)) return null;
+          final clipped = box.intersect(visible);
+          if (clipped.isEmpty) return null;
+          final mapped = Rect.fromLTRB(
+            ((clipped.left - margin) * scale).clamp(0.0, 1.0).toDouble(),
+            ((clipped.top - margin) * scale).clamp(0.0, 1.0).toDouble(),
+            ((clipped.right - margin) * scale).clamp(0.0, 1.0).toDouble(),
+            ((clipped.bottom - margin) * scale).clamp(0.0, 1.0).toDouble(),
+          );
+          if (mapped.isEmpty) return null;
+          return detection.copyWith(normalizedBox: mapped);
+        })
+        .whereType<ObjectDetection>()
+        .toList(growable: false);
   }
 
   ObjectDetection? _matchPinnedDetection(
@@ -727,11 +787,11 @@ class ScannerScreenState extends State<ScannerScreen>
     }).toList();
     if (sameClass.isEmpty) return null;
     sameClass.sort((a, b) {
-      final byDistance =
-          (a.normalizedBox.center - pinned.normalizedBox.center).distance
-              .compareTo(
-                (b.normalizedBox.center - pinned.normalizedBox.center).distance,
-              );
+      final byDistance = (a.normalizedBox.center - pinned.normalizedBox.center)
+          .distance
+          .compareTo(
+            (b.normalizedBox.center - pinned.normalizedBox.center).distance,
+          );
       return byDistance != 0
           ? byDistance
           : b.confidence.compareTo(a.confidence);
@@ -743,11 +803,16 @@ class ScannerScreenState extends State<ScannerScreen>
     if (_hardwareZoom || _zoom <= 1.01) return bytes;
     final decoded = img.decodeImage(bytes);
     if (decoded == null) {
-      throw const FormatException('Não consegui aplicar o zoom à foto capturada.');
+      throw const FormatException(
+        'Não consegui aplicar o zoom à foto capturada.',
+      );
     }
     final image = img.bakeOrientation(decoded);
     final width = (image.width / _zoom).round().clamp(1, image.width).toInt();
-    final height = (image.height / _zoom).round().clamp(1, image.height).toInt();
+    final height = (image.height / _zoom)
+        .round()
+        .clamp(1, image.height)
+        .toInt();
     final x = ((image.width - width) / 2).round();
     final y = ((image.height - height) / 2).round();
     final cropped = img.copyCrop(
@@ -768,18 +833,25 @@ class ScannerScreenState extends State<ScannerScreen>
       (details.localPosition.dx / size.width).clamp(0.0, 1.0).toDouble(),
       (details.localPosition.dy / size.height).clamp(0.0, 1.0).toDouble(),
     );
-    final hit = _detections
-        .where((item) =>
-            item.normalizedBox.inflate(0.035).contains(point))
-        .toList()
-      ..sort((a, b) {
-        final area = (a.normalizedBox.width * a.normalizedBox.height)
-            .compareTo(b.normalizedBox.width * b.normalizedBox.height);
-        return area != 0 ? area : b.confidence.compareTo(a.confidence);
-      });
+    final hit =
+        _detections
+            .where((item) => item.normalizedBox.inflate(0.035).contains(point))
+            .toList()
+          ..sort((a, b) {
+            final area = (a.normalizedBox.width * a.normalizedBox.height)
+                .compareTo(b.normalizedBox.width * b.normalizedBox.height);
+            return area != 0 ? area : b.confidence.compareTo(a.confidence);
+          });
 
     await _focus(details, size);
-    if (!mounted || hit.isEmpty || !_live || !_liveModelReady || _busy || _saving) return;
+    if (!mounted ||
+        hit.isEmpty ||
+        !_live ||
+        !_liveModelReady ||
+        _busy ||
+        _saving) {
+      return;
+    }
     final target = hit.first;
     final request = ++_targetRevision;
     setState(() {
@@ -811,7 +883,10 @@ class ScannerScreenState extends State<ScannerScreen>
       }
     } catch (_) {
       if (mounted && request == _targetRevision) {
-        setState(() => _scanError = 'Não consegui classificar esse objeto. Tente tocar nele novamente.');
+        setState(
+          () => _scanError =
+              'Não consegui classificar esse objeto. Tente tocar nele novamente.',
+        );
       }
     } finally {
       if (mounted && request == _targetRevision) {
@@ -914,7 +989,11 @@ class ScannerScreenState extends State<ScannerScreen>
         } catch (_) {}
       }
       final analysis = _withLiveFallback(
-        await _scanner.analyzeFile(photo, live: automatic, brightness: _brightness),
+        await _scanner.analyzeFile(
+          photo,
+          live: automatic,
+          brightness: _brightness,
+        ),
         liveFallback,
       );
       if (!mounted || request != _revision || !_active) {
@@ -922,11 +1001,7 @@ class ScannerScreenState extends State<ScannerScreen>
         return;
       }
       _liveFailures = 0;
-      await _accept(
-        analysis,
-        fromGallery: false,
-        liveFrame: automatic,
-      );
+      await _accept(analysis, fromGallery: false, liveFrame: automatic);
       if (!automatic) await _showCaptureResult(analysis);
     } catch (error) {
       if (!mounted || request != _revision) return;
@@ -944,10 +1019,7 @@ class ScannerScreenState extends State<ScannerScreen>
     }
   }
 
-  Future<void> _analyzeFile(
-    XFile file, {
-    required bool fromGallery,
-  }) async {
+  Future<void> _analyzeFile(XFile file, {required bool fromGallery}) async {
     if (_busy || !mounted) return;
     final request = ++_revision;
     setState(() {
@@ -962,10 +1034,7 @@ class ScannerScreenState extends State<ScannerScreen>
           await _deleteTemp(analysis.imagePath);
           return;
         }
-        await _accept(
-          analysis,
-          fromGallery: fromGallery,
-        );
+        await _accept(analysis, fromGallery: fromGallery);
       } catch (error) {
         if (mounted) setState(() => _scanError = _errorText(error));
       }
@@ -1048,7 +1117,8 @@ class ScannerScreenState extends State<ScannerScreen>
   ) async {
     final matchedStill = _matchPinnedDetection(still.detections, pinned);
     final fallbackTarget = fallback?.selectedDetection;
-    final target = matchedStill ??
+    final target =
+        matchedStill ??
         (fallbackTarget == null
             ? null
             : _matchPinnedDetection([fallbackTarget], pinned));
@@ -1079,7 +1149,8 @@ class ScannerScreenState extends State<ScannerScreen>
       return;
     }
     final wasLive = analysis == null && _live;
-    final currentDetections = analysis?.detections ??
+    final currentDetections =
+        analysis?.detections ??
         (_userSelectedDetection == null
             ? _detections
             : <ObjectDetection>[_userSelectedDetection!]);
@@ -1141,11 +1212,11 @@ class ScannerScreenState extends State<ScannerScreen>
         context: context,
         builder: (_) => CorrectionReportDialog(
           imageBytes: capturedImageBytes,
-          originalLabel: currentResult?.material?.displayName ??
-              (currentResult?.isKnown == true
-                  ? currentResult!.name
-                  : null),
-          originalConfidence: original?.confidence ??
+          originalLabel:
+              currentResult?.material?.displayName ??
+              (currentResult?.isKnown == true ? currentResult!.name : null),
+          originalConfidence:
+              original?.confidence ??
               (currentResult?.isKnown == true
                   ? currentResult!.confidence
                   : null),
@@ -1158,35 +1229,35 @@ class ScannerScreenState extends State<ScannerScreen>
       );
       if (!mounted) return;
       final sample = LearningSample(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          createdAt: DateTime.now(),
-          source: wasLive ? 'camera' : _source,
-          detector: currentDetector,
-          thumbnailDataUrl: thumbnail,
-          detections: currentDetections
-              .map((item) => <String, dynamic>{
-                    'label': item.label,
-                    'confidence': item.confidence,
-                    'left': item.normalizedBox.left,
-                    'top': item.normalizedBox.top,
-                    'right': item.normalizedBox.right,
-                    'bottom': item.normalizedBox.bottom,
-                    'backend': item.backend,
-                  })
-              .toList(growable: false),
-          reportedLabel: report.label,
-          reportedBin: report.bin,
-          reportNote: report.note,
-          aiDetected: report.aiDetected,
-          originalLabel: currentResult?.material?.displayName ??
-              (currentResult?.isKnown == true
-                  ? currentResult!.name
-                  : null),
-          originalConfidence: original?.confidence ??
-              (currentResult?.isKnown == true
-                  ? currentResult!.confidence
-                  : null),
-        );
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        createdAt: DateTime.now(),
+        source: wasLive ? 'camera' : _source,
+        detector: currentDetector,
+        thumbnailDataUrl: thumbnail,
+        detections: currentDetections
+            .map(
+              (item) => <String, dynamic>{
+                'label': item.label,
+                'confidence': item.confidence,
+                'left': item.normalizedBox.left,
+                'top': item.normalizedBox.top,
+                'right': item.normalizedBox.right,
+                'bottom': item.normalizedBox.bottom,
+                'backend': item.backend,
+              },
+            )
+            .toList(growable: false),
+        reportedLabel: report.label,
+        reportedBin: report.bin,
+        reportNote: report.note,
+        aiDetected: report.aiDetected,
+        originalLabel:
+            currentResult?.material?.displayName ??
+            (currentResult?.isKnown == true ? currentResult!.name : null),
+        originalConfidence:
+            original?.confidence ??
+            (currentResult?.isKnown == true ? currentResult!.confidence : null),
+      );
       await store.addLearningSample(sample);
       var cloudSaved = false;
       if (store.userId != null &&
@@ -1195,10 +1266,9 @@ class ScannerScreenState extends State<ScannerScreen>
         try {
           cloudSaved = await CorrectionBackupSyncService().saveSample(sample);
           if (cloudSaved) {
-            await store.acknowledgeCorrectionUploads(
-              [sample.id],
-              userIdOverride: store.userId,
-            );
+            await store.acknowledgeCorrectionUploads([
+              sample.id,
+            ], userIdOverride: store.userId);
           }
         } catch (_) {
           // A correção permanece na fila local para nova tentativa.
@@ -1317,10 +1387,14 @@ class ScannerScreenState extends State<ScannerScreen>
     setState(() => _brightness = value);
     if (kIsWeb) {
       setWebPreviewBrightness(value);
-    } else if (_camera?.value.isInitialized == true && _maxExposure > 0 && !_adjustingLight) {
+    } else if (_camera?.value.isInitialized == true &&
+        _maxExposure > 0 &&
+        !_adjustingLight) {
       _adjustingLight = true;
       try {
-        await _camera!.setExposureOffset(((value - 1) * 2).clamp(0, _maxExposure));
+        await _camera!.setExposureOffset(
+          ((value - 1) * 2).clamp(0, _maxExposure),
+        );
       } catch (_) {
         if (mounted) _notice('Esta câmera não permite ajustar a exposição.');
       } finally {
@@ -1434,7 +1508,9 @@ class ScannerScreenState extends State<ScannerScreen>
           withOverlays: false,
         );
         if (captured == null || captured.isEmpty) {
-          throw const FormatException('Não foi possível capturar a imagem atual.');
+          throw const FormatException(
+            'Não foi possível capturar a imagem atual.',
+          );
         }
         final bytes = _cropCapturedImageToVisibleZoom(captured);
         final temp = await getTemporaryDirectory();
@@ -1453,7 +1529,9 @@ class ScannerScreenState extends State<ScannerScreen>
         savedPath = bytes == null ? '' : await _scanner.historyDataUrl(bytes);
       } else {
         final documents = await getApplicationDocumentsDirectory();
-        final folder = Directory(p.join(documents.path, 'ecoscan', uid, 'scans'));
+        final folder = Directory(
+          p.join(documents.path, 'ecoscan', uid, 'scans'),
+        );
         await folder.create(recursive: true);
         savedPath = p.join(folder.path, '${now.microsecondsSinceEpoch}.jpg');
         await File(image).copy(savedPath);
@@ -1491,10 +1569,7 @@ class ScannerScreenState extends State<ScannerScreen>
       if (uid != AuthSession.guestUserId && AppConfig.syncSupabaseHistory) {
         try {
           await ScanSyncService().upsert(record);
-          await store.acknowledgeScanUploads(
-            [record.id],
-            userIdOverride: uid,
-          );
+          await store.acknowledgeScanUploads([record.id], userIdOverride: uid);
           synced = true;
         } catch (_) {
           // A leitura e a foto permanecem na fila local para nova tentativa.
@@ -1527,7 +1602,6 @@ class ScannerScreenState extends State<ScannerScreen>
       _applyQueuedLiveReturn();
     }
   }
-
 
   void _notice(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -1722,8 +1796,7 @@ class ScannerScreenState extends State<ScannerScreen>
                             onFocus: _focus,
                           ),
                         ),
-                      if ((_loading ||
-                              (_useNativeYoloView && _preparingAi)) &&
+                      if ((_loading || (_useNativeYoloView && _preparingAi)) &&
                           _photoBytes == null)
                         Center(
                           child: Column(
@@ -1759,25 +1832,16 @@ class ScannerScreenState extends State<ScannerScreen>
                                   style: const TextStyle(color: Colors.white),
                                 ),
                                 TextButton(
-                                  onPressed: () {
-                                    if (_useNativeYoloView) {
-                                      setState(() {
-                                        _cameraError = null;
-                                        _preparingAi = true;
-                                        _liveModelReady = false;
-                                        _revision++;
-                                      });
-                                    } else {
-                                      unawaited(_openCamera());
-                                    }
-                                  },
+                                  onPressed: _retryCamera,
                                   child: const Text('Tentar novamente'),
                                 ),
                               ],
                             ),
                           ),
                         ),
-                      if (_live && (_useNativeYoloView || camera?.value.isInitialized == true))
+                      if (_live &&
+                          (_useNativeYoloView ||
+                              camera?.value.isInitialized == true))
                         IgnorePointer(
                           child: Center(
                             child: FractionallySizedBox(
@@ -1912,17 +1976,25 @@ class ScannerScreenState extends State<ScannerScreen>
                         ),
                       ),
                     if (!_useNativeYoloView && (kIsWeb || _maxExposure > 0))
-                      Row(children: [
-                        const Icon(Icons.brightness_6_outlined, size: 20),
-                        const SizedBox(width: 8),
-                        const Text('Claridade'),
-                        Expanded(child: Slider(
-                          value: _brightness,
-                          min: 1, max: 1.6, divisions: 6,
-                          label: '+${((_brightness - 1) * 100).round()}%',
-                          onChanged: _busy ? null : (value) => _setBrightness(value),
-                        )),
-                      ]),
+                      Row(
+                        children: [
+                          const Icon(Icons.brightness_6_outlined, size: 20),
+                          const SizedBox(width: 8),
+                          const Text('Claridade'),
+                          Expanded(
+                            child: Slider(
+                              value: _brightness,
+                              min: 1,
+                              max: 1.6,
+                              divisions: 6,
+                              label: '+${((_brightness - 1) * 100).round()}%',
+                              onChanged: _busy
+                                  ? null
+                                  : (value) => _setBrightness(value),
+                            ),
+                          ),
+                        ],
+                      ),
                     if (_maxZoom > _minZoom + 0.01)
                       Row(
                         children: [
@@ -1953,19 +2025,18 @@ class ScannerScreenState extends State<ScannerScreen>
                     if (_preparingAi && !_useNativeYoloView)
                       const Padding(
                         padding: EdgeInsets.only(bottom: 10),
-                        child: Text(kIsWeb
-                            ? 'Preparando IA… No primeiro uso, o modelo é baixado pela internet.'
-                            : 'Preparando IA… Verificando o modelo e as atualizações disponíveis.'),
+                        child: Text(
+                          kIsWeb
+                              ? 'Preparando IA… No primeiro uso, o modelo é baixado pela internet.'
+                              : 'Preparando IA… Verificando o modelo e as atualizações disponíveis.',
+                        ),
                       ),
                     Row(
                       children: [
                         Expanded(
                           child: FilledButton.icon(
                             onPressed:
-                                _busy ||
-                                    _saving ||
-                                    _selecting ||
-                                    !captureReady
+                                _busy || _saving || _selecting || !captureReady
                                 ? null
                                 : () => _capture(),
                             icon: const Icon(Icons.camera_alt_outlined),
@@ -2005,7 +2076,9 @@ class ScannerScreenState extends State<ScannerScreen>
                     ),
                     const SizedBox(height: 8),
                     if (_live && result?.isKnown == false)
-                      const Text('Para detalhar o material, toque em Fotografar. A leitura ao vivo continua automaticamente.'),
+                      const Text(
+                        'Para detalhar o material, toque em Fotografar. A leitura ao vivo continua automaticamente.',
+                      ),
                     if (result == null)
                       Padding(
                         padding: EdgeInsets.symmetric(vertical: 16),
@@ -2041,7 +2114,10 @@ class ScannerScreenState extends State<ScannerScreen>
                             ),
                             if (result.source == 'supabase')
                               const Chip(
-                                avatar: Icon(Icons.cloud_done_outlined, size: 16),
+                                avatar: Icon(
+                                  Icons.cloud_done_outlined,
+                                  size: 16,
+                                ),
                                 label: Text('Base EcoScan'),
                               ),
                           ],
@@ -2056,9 +2132,7 @@ class ScannerScreenState extends State<ScannerScreen>
                         )
                       else
                         FilledButton.icon(
-                          onPressed: _busy || _saving || _saved
-                              ? null
-                              : _save,
+                          onPressed: _busy || _saving || _saved ? null : _save,
                           icon: Icon(
                             _saved ? Icons.check : Icons.bookmark_add_outlined,
                           ),
@@ -2091,9 +2165,7 @@ class ScannerScreenState extends State<ScannerScreen>
                       ),
                     if (!_live)
                       TextButton.icon(
-                        onPressed: _busy || _saving
-                            ? null
-                            : showLiveScanner,
+                        onPressed: _busy || _saving ? null : showLiveScanner,
                         icon: const Icon(Icons.center_focus_strong),
                         label: const Text('Voltar ao scanner ao vivo'),
                       ),
@@ -2139,8 +2211,7 @@ class _CameraPreviewCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final portrait =
-        MediaQuery.orientationOf(context) == Orientation.portrait;
+    final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
     final previewAspect = portrait
         ? 1 / camera.value.aspectRatio
         : camera.value.aspectRatio;
@@ -2217,17 +2288,12 @@ class _DetectionOverlayPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
-      )..layout(
-        maxWidth: (size.width - 8).clamp(0.0, size.width).toDouble(),
-      );
+      )..layout(maxWidth: (size.width - 8).clamp(0.0, size.width).toDouble());
       final left = box.left
           .clamp(0.0, (size.width - label.width - 8).clamp(0.0, size.width))
           .toDouble();
       final top = (box.top - label.height - 5)
-          .clamp(
-            0.0,
-            (size.height - label.height - 4).clamp(0.0, size.height),
-          )
+          .clamp(0.0, (size.height - label.height - 4).clamp(0.0, size.height))
           .toDouble();
       final labelRect = Rect.fromLTWH(
         left,
@@ -2295,7 +2361,9 @@ class _MaterialResult extends StatelessWidget {
               children: [
                 Expanded(
                   child: _ResultInfo(
-                    title: result.material?.id == 'electronic' ? 'Categoria' : 'Material',
+                    title: result.material?.id == 'electronic'
+                        ? 'Categoria'
+                        : 'Material',
                     value: result.material?.displayName ?? result.name,
                     color: color,
                   ),
@@ -2335,7 +2403,10 @@ class _MaterialResult extends StatelessWidget {
                       children: [
                         const Text(
                           'Destino',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         Text(
                           result.bin == 'Coleta especial'
@@ -2375,28 +2446,28 @@ class _ResultInfo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(16),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: Colors.black.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              value,
-              style: TextStyle(
-                color: color,
-                fontSize: 18,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-          ],
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 18,
+            fontWeight: FontWeight.w900,
+          ),
         ),
-      );
+      ],
+    ),
+  );
 }

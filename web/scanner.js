@@ -17,7 +17,7 @@
   let mobilePromise;
   let active;
 
-  function loadScript(url) {
+  function loadScript(url, integrity) {
     if (!scripts.has(url)) {
       scripts.set(url, new Promise((resolve, reject) => {
         const tag = document.createElement('script');
@@ -27,6 +27,8 @@
           reject(new Error('MODEL_TIMEOUT'));
         }, 25000);
         tag.src = url;
+        tag.integrity = integrity;
+        tag.crossOrigin = 'anonymous';
         tag.async = true;
         tag.onload = () => {
           clearTimeout(timer);
@@ -45,13 +47,19 @@
   }
 
   async function runtime() {
-    await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js');
+    await loadScript(
+      'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js',
+      'sha384-vE8hbVJ4lezako5rlvE7bY0BVzWlFhZncPlckrqNwcUQpVtgbENTgZ8TBbnPjZre',
+    );
     await tf.ready();
   }
 
   async function ensureCocoScript() {
     await runtime();
-    await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js');
+    await loadScript(
+      'https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js',
+      'sha384-7qLdgfEQyO9ZQi9ArRHigK+IBto4XPk468jAqc+fnsXaZIcMAhQeLwzggRK7aESl',
+    );
   }
 
   function cocoLite() {
@@ -78,7 +86,10 @@
   function mobile() {
     return mobilePromise ??= (async () => {
       await runtime();
-      await loadScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js');
+      await loadScript(
+        'https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js',
+        'sha384-oBAqwJ0tv9zzKlbIZyBhhXlEvU/PMrSMqDyOHlEZVC8xWHx4yPySuS7vRikRcYFq',
+      );
       // Full-width MobileNet is used only for still photos. It is slower than
       // the old 0.75 model, but static scans prioritize precision over FPS.
       return mobilenet.load({version: 2, alpha: 1.0});

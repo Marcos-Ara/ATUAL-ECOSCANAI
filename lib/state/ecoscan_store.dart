@@ -47,8 +47,7 @@ class EcoScanStore extends ChangeNotifier {
       'ecoscan.pending_correction_uploads.v1.$uid';
   String _correctionUploadQueuePrimedKeyFor(String uid) =>
       'ecoscan.correction_upload_queue_primed.v1.$uid';
-  String _achievementsKeyFor(String uid) =>
-      'ecoscan.achievements.v1.$uid';
+  String _achievementsKeyFor(String uid) => 'ecoscan.achievements.v1.$uid';
   List<String> _pendingScanDeletionsFor(String uid) {
     try {
       final decoded = jsonDecode(
@@ -64,9 +63,9 @@ class EcoScanStore extends ChangeNotifier {
     } catch (_) {}
     return <String>[];
   }
-  List<String> get pendingScanDeletionIds => userId == null
-      ? const []
-      : _pendingScanDeletionsFor(userId!);
+
+  List<String> get pendingScanDeletionIds =>
+      userId == null ? const [] : _pendingScanDeletionsFor(userId!);
   List<String> get pendingScanUploadIds => userId == null
       ? const []
       : _readPendingIds(_pendingScanUploadsKeyFor(userId!));
@@ -87,14 +86,13 @@ class EcoScanStore extends ChangeNotifier {
         _preferences.getBool(_pendingSettingsKeyFor(owner)) == true ||
         _preferences.getBool(_pendingPhotoKeyFor(owner)) == true;
   }
+
   String get _photoKey => 'ecoscan.profile.v2.${userId ?? 'signed-out'}';
   String _remotePhotoKeyFor(String uid) => 'ecoscan.profile.remote.v1.$uid';
   String _pendingSettingsKeyFor(String uid) =>
       'ecoscan.settings.pending.v1.$uid';
-  String _pendingPhotoKeyFor(String uid) =>
-      'ecoscan.profile.pending.v1.$uid';
-  String get _learningKey =>
-      'ecoscan.learning.v1.${userId ?? 'signed-out'}';
+  String _pendingPhotoKeyFor(String uid) => 'ecoscan.profile.pending.v1.$uid';
+  String get _learningKey => 'ecoscan.learning.v1.${userId ?? 'signed-out'}';
   String _learningKeyFor(String? uid) =>
       'ecoscan.learning.v1.${uid ?? 'signed-out'}';
   String get profilePhoto => _preferences.getString(_photoKey) ?? '';
@@ -227,9 +225,9 @@ class EcoScanStore extends ChangeNotifier {
         : records;
     final cachedIds = cache.map((record) => record.id).toSet();
     final obsoleteImages = records
-          .where((record) => !cachedIds.contains(record.id))
-          .map((record) => record.imagePath)
-          .toList(growable: false);
+        .where((record) => !cachedIds.contains(record.id))
+        .map((record) => record.imagePath)
+        .toList(growable: false);
     if (!await _preferences.setString(
       _detectionsKeyFor(owner),
       jsonEncode(cache.map((record) => record.toJson()).toList()),
@@ -244,9 +242,12 @@ class EcoScanStore extends ChangeNotifier {
   Future<void> _persistPendingCorrections(String owner) async {
     final samples = owner == userId
         ? List<LearningSample>.of(_learningSamples)
-        : _decodeLearningSamples(_preferences.getString(_learningKeyFor(owner)));
-    final pending =
-        _readPendingIds(_pendingCorrectionUploadsKeyFor(owner)).toSet();
+        : _decodeLearningSamples(
+            _preferences.getString(_learningKeyFor(owner)),
+          );
+    final pending = _readPendingIds(
+      _pendingCorrectionUploadsKeyFor(owner),
+    ).toSet();
     final cache =
         _preferences.getBool(_correctionUploadQueuePrimedKeyFor(owner)) == true
         ? samples.where((sample) => pending.contains(sample.id)).toList()
@@ -280,8 +281,9 @@ class EcoScanStore extends ChangeNotifier {
         true) {
       return samples.toList(growable: false);
     }
-    final pending =
-        _readPendingIds(_pendingCorrectionUploadsKeyFor(owner)).toSet();
+    final pending = _readPendingIds(
+      _pendingCorrectionUploadsKeyFor(owner),
+    ).toSet();
     return samples
         .where((sample) => pending.contains(sample.id))
         .toList(growable: false);
@@ -328,9 +330,8 @@ class EcoScanStore extends ChangeNotifier {
         if (decoded is List) {
           _learningSamples.addAll(
             decoded.whereType<Map>().map(
-              (item) => LearningSample.fromJson(
-                Map<String, dynamic>.from(item),
-              ),
+              (item) =>
+                  LearningSample.fromJson(Map<String, dynamic>.from(item)),
             ),
           );
         }
@@ -339,6 +340,99 @@ class EcoScanStore extends ChangeNotifier {
       }
     }
     notifyListeners();
+  }
+
+  /// Removes local records and pending uploads for an account that was deleted.
+  Future<bool> clearDeletedAccountData(String uid) async {
+    if (uid.isEmpty || uid == 'guest-local') return true;
+
+    final localFiles = <String>{
+      _preferences.getString('ecoscan.profile.v2.$uid') ?? '',
+      ..._decodeRecords(
+        _preferences.getString(_detectionsKeyFor(uid)),
+      ).map((record) => record.imagePath),
+      if (userId == uid) ..._detections.map((record) => record.imagePath),
+    };
+    final localFilesCleared = await _deleteOwnedLocalFiles(localFiles);
+
+    final keys = <String>{
+      _detectionsKeyFor(uid),
+      _scanDeletionsKeyFor(uid),
+      _pendingScanUploadsKeyFor(uid),
+      _scanUploadQueuePrimedKeyFor(uid),
+      _pendingCorrectionUploadsKeyFor(uid),
+      _correctionUploadQueuePrimedKeyFor(uid),
+      _achievementsKeyFor(uid),
+      'ecoscan.profile.v2.$uid',
+      _remotePhotoKeyFor(uid),
+      _pendingSettingsKeyFor(uid),
+      _pendingPhotoKeyFor(uid),
+      _learningKeyFor(uid),
+      'ecoscan.map.$uid',
+    };
+    if (_preferences.getString('ecoscan.guest_data_migrated_to.v1') == uid) {
+      keys.add('ecoscan.guest_data_migrated_to.v1');
+    }
+    // These settings are synced from the active account but stored in shared
+    // device preferences, so clear them when that account is permanently deleted.
+    if (userId == uid) {
+      keys.addAll({'ecoscan.dark', 'ecoscan.sounds', 'ecoscan.notices'});
+    }
+    keys.addAll(
+      _preferences.getKeys().where(
+        (key) => key.startsWith('ecoscan.image_backup.v1.$uid.'),
+      ),
+    );
+    var allPreferencesCleared = true;
+    for (final key in keys) {
+      if (!await _preferences.remove(key)) allPreferencesCleared = false;
+    }
+
+    if (userId == uid) {
+      userId = null;
+      _detections.clear();
+      _learningSamples.clear();
+      _knownAchievementIds.clear();
+      notifyListeners();
+    }
+    return localFilesCleared && allPreferencesCleared;
+  }
+
+  Future<bool> _deleteOwnedLocalFiles(Iterable<String> candidates) async {
+    final fileCandidates = candidates
+        .where(
+          (candidate) =>
+              candidate.isNotEmpty &&
+              !candidate.contains('://') &&
+              !candidate.startsWith('data:'),
+        )
+        .toList(growable: false);
+    if (kIsWeb || fileCandidates.isEmpty) return true;
+    final roots = <String>[];
+    try {
+      roots.add((await getApplicationSupportDirectory()).path);
+      roots.add((await getApplicationDocumentsDirectory()).path);
+      roots.add((await getTemporaryDirectory()).path);
+    } catch (_) {
+      return false;
+    }
+    final normalizedRoots = roots
+        .map((root) => p.normalize(p.absolute(root)))
+        .toList(growable: false);
+    var allFilesCleared = true;
+    for (final candidate in fileCandidates) {
+      final path = p.normalize(p.absolute(candidate));
+      if (!normalizedRoots.any((root) => p.isWithin(root, path))) continue;
+      try {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      } catch (_) {
+        // Continue removing the remaining account data if one cached image is
+        // already missing or cannot be removed by the platform.
+        allFilesCleared = false;
+      }
+    }
+    return allFilesCleared;
   }
 
   /// Moves the visitor's locally saved work into the first account they use.
@@ -371,7 +465,9 @@ class EcoScanStore extends ChangeNotifier {
               recordsById.values.map((record) => record.toJson()).toList(),
             ),
           )) {
-        throw StateError('Não foi possível transferir o histórico do visitante.');
+        throw StateError(
+          'Não foi possível transferir o histórico do visitante.',
+        );
       }
 
       final guestSamples = _decodeLearningSamples(
@@ -391,12 +487,15 @@ class EcoScanStore extends ChangeNotifier {
               samplesById.values.map((sample) => sample.toJson()).toList(),
             ),
           )) {
-        throw StateError('Não foi possível transferir as correções do visitante.');
+        throw StateError(
+          'Não foi possível transferir as correções do visitante.',
+        );
       }
 
       final targetPhotoKey = 'ecoscan.profile.v2.$uid';
-      final guestPhoto =
-          _preferences.getString('ecoscan.profile.v2.guest-local');
+      final guestPhoto = _preferences.getString(
+        'ecoscan.profile.v2.guest-local',
+      );
       if ((_preferences.getString(targetPhotoKey) ?? '').isEmpty &&
           guestPhoto?.isNotEmpty == true) {
         if (!await _preferences.setString(targetPhotoKey, guestPhoto!)) {
@@ -416,7 +515,9 @@ class EcoScanStore extends ChangeNotifier {
             _achievementsKeyFor(uid),
             jsonEncode(knownAchievements.toList()),
           )) {
-        throw StateError('Não foi possível transferir as conquistas do visitante.');
+        throw StateError(
+          'Não foi possível transferir as conquistas do visitante.',
+        );
       }
       if (_preferences.getBool('ecoscan.map.guest-local') == true) {
         await _preferences.setBool('ecoscan.map.$uid', true);
@@ -507,10 +608,7 @@ class EcoScanStore extends ChangeNotifier {
         return await _syncCloudSettings();
       }
       await _preferences.setBool('ecoscan.dark', row['tema'] == 'escuro');
-      await _preferences.setBool(
-        'ecoscan.sounds',
-        row['sons_ativos'] == true,
-      );
+      await _preferences.setBool('ecoscan.sounds', row['sons_ativos'] == true);
       await _preferences.setBool(
         'ecoscan.notices',
         row['avisos_ativos'] == true,
@@ -560,21 +658,19 @@ class EcoScanStore extends ChangeNotifier {
       final shouldRecordLatestAction =
           _preferences.getBool(_pendingSettingsKeyFor(owner)) == true ||
           _preferences.getBool(_pendingPhotoKeyFor(owner)) == true;
-      final remotePhoto = await _uploadProfilePhoto(owner, profilePhoto) ??
+      final remotePhoto =
+          await _uploadProfilePhoto(owner, profilePhoto) ??
           _preferences.getString(_remotePhotoKeyFor(owner));
       if (userId != owner || client.auth.currentUser?.id != owner) return false;
-      await client.from('configuracoes_usuario').upsert(
-        {
-          'usuario_id': owner,
-          'tema': darkMode ? 'escuro' : 'claro',
-          'sons_ativos': sounds,
-          'avisos_ativos': notifications,
-          'mapa_explorado': exploredMap,
-          'caminho_foto_perfil': remotePhoto,
-          'atualizado_em': DateTime.now().toUtc().toIso8601String(),
-        },
-        onConflict: 'usuario_id',
-      );
+      await client.from('configuracoes_usuario').upsert({
+        'usuario_id': owner,
+        'tema': darkMode ? 'escuro' : 'claro',
+        'sons_ativos': sounds,
+        'avisos_ativos': notifications,
+        'mapa_explorado': exploredMap,
+        'caminho_foto_perfil': remotePhoto,
+        'atualizado_em': DateTime.now().toUtc().toIso8601String(),
+      }, onConflict: 'usuario_id');
       if (shouldRecordLatestAction &&
           FirebaseAccountBackupService.shared.isAvailable) {
         try {
@@ -676,7 +772,9 @@ class EcoScanStore extends ChangeNotifier {
         return null;
       }
     }
-    if (source.startsWith('http://') || source.startsWith('https://') || kIsWeb) {
+    if (source.startsWith('http://') ||
+        source.startsWith('https://') ||
+        kIsWeb) {
       return null;
     }
     try {
@@ -746,9 +844,10 @@ class EcoScanStore extends ChangeNotifier {
     final success = await _preferences.setString(
       _detectionsKeyFor(owner),
       jsonEncode(
-        _recordsToCache(owner, merged)
-            .map((record) => record.toJson())
-            .toList(),
+        _recordsToCache(
+          owner,
+          merged,
+        ).map((record) => record.toJson()).toList(),
       ),
     );
     if (!success) throw StateError('Não foi possível restaurar o histórico.');
@@ -791,9 +890,7 @@ class EcoScanStore extends ChangeNotifier {
     final success = await _preferences.setString(
       _detectionsKeyFor(owner),
       jsonEncode(
-        _recordsToCache(owner, next)
-            .map((record) => record.toJson())
-            .toList(),
+        _recordsToCache(owner, next).map((record) => record.toJson()).toList(),
       ),
     );
     if (!success) {
@@ -862,9 +959,10 @@ class EcoScanStore extends ChangeNotifier {
       final success = await _preferences.setString(
         _detectionsKeyFor(owner),
         jsonEncode(
-          _recordsToCache(owner, remaining)
-              .map((record) => record.toJson())
-              .toList(),
+          _recordsToCache(
+            owner,
+            remaining,
+          ).map((record) => record.toJson()).toList(),
         ),
       );
       if (!success) throw StateError('Não foi possível atualizar o histórico.');
@@ -927,9 +1025,10 @@ class EcoScanStore extends ChangeNotifier {
     final success = await _preferences.setString(
       _learningKeyFor(owner),
       jsonEncode(
-        _samplesToCache(owner, merged)
-            .map((sample) => sample.toJson())
-            .toList(),
+        _samplesToCache(
+          owner,
+          merged,
+        ).map((sample) => sample.toJson()).toList(),
       ),
     );
     if (!success) throw StateError('Não foi possível restaurar as correções.');
@@ -953,10 +1052,7 @@ class EcoScanStore extends ChangeNotifier {
       throw StateError('Não foi possível limpar as amostras locais.');
     }
     _learningSamples.clear();
-    await acknowledgeCorrectionUploads(
-      ids,
-      userIdOverride: owner,
-    );
+    await acknowledgeCorrectionUploads(ids, userIdOverride: owner);
     if (userId == owner) {
       notifyListeners();
     }
@@ -1015,9 +1111,11 @@ class EcoScanStore extends ChangeNotifier {
 
   Future<List<EcoPoint>> loadCachedEcoPoints() async {
     try {
-      final data = jsonDecode(
-        _preferences.getString('ecoscan_geosampa_catalog_v2') ?? '[]',
-      ) as List;
+      final data =
+          jsonDecode(
+                _preferences.getString('ecoscan_geosampa_catalog_v2') ?? '[]',
+              )
+              as List;
       return data
           .whereType<Map>()
           .map((e) => EcoPoint.fromJson(Map<String, dynamic>.from(e)))
@@ -1057,7 +1155,9 @@ class EcoScanStore extends ChangeNotifier {
       if (decoded is! List) return const [];
       return decoded
           .whereType<Map>()
-          .map((item) => DetectionRecord.fromJson(Map<String, dynamic>.from(item)))
+          .map(
+            (item) => DetectionRecord.fromJson(Map<String, dynamic>.from(item)),
+          )
           .toList(growable: false);
     } catch (_) {
       return const [];
@@ -1070,7 +1170,9 @@ class EcoScanStore extends ChangeNotifier {
       if (decoded is! List) return const [];
       return decoded
           .whereType<Map>()
-          .map((item) => LearningSample.fromJson(Map<String, dynamic>.from(item)))
+          .map(
+            (item) => LearningSample.fromJson(Map<String, dynamic>.from(item)),
+          )
           .toList(growable: false);
     } catch (_) {
       return const [];

@@ -16,7 +16,12 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from validate_yoloe_model import validate_model
+if __package__:
+    from .supabase_url import validate_supabase_url
+    from .validate_yoloe_model import validate_model
+else:
+    from supabase_url import validate_supabase_url
+    from validate_yoloe_model import validate_model
 
 
 def parse_args() -> argparse.Namespace:
@@ -26,10 +31,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--version", required=True)
     parser.add_argument("--notes", default="")
     parser.add_argument("--url", default=os.environ.get("SUPABASE_URL", ""))
-    parser.add_argument(
-        "--service-role-key",
-        default=os.environ.get("SUPABASE_SERVICE_ROLE_KEY", ""),
-    )
     return parser.parse_args()
 
 
@@ -80,8 +81,8 @@ def publish_model(
         raise ValueError("iOS exige um arquivo .mlpackage.zip")
     if platform == "android":
         validate_model(model)
-    base_url = supabase_url.rstrip("/")
-    if not base_url.startswith("https://") or not service_role_key:
+    base_url = validate_supabase_url(supabase_url)
+    if not service_role_key:
         raise ValueError("Defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY")
 
     payload = model.read_bytes()
@@ -153,7 +154,7 @@ def main() -> None:
         version=args.version,
         notes=args.notes,
         supabase_url=args.url,
-        service_role_key=args.service_role_key,
+        service_role_key=os.environ.get("SUPABASE_SERVICE_ROLE_KEY", ""),
     )
     print(json.dumps(release, ensure_ascii=False, indent=2))
 

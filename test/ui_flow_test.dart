@@ -161,7 +161,10 @@ void main() {
     await tester.pumpWidget(
       await host(const Scaffold(body: ScannerScreen()), signedIn: true),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Usar a câmera?'), findsOneWidget);
+    await tester.tap(find.text('Continuar'));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Galeria'), findsOneWidget);
     expect(find.textContaining('Permita a câmera'), findsOneWidget);
     expect(tester.takeException(), isNull);

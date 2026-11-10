@@ -4,6 +4,7 @@
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
   <meta name="description" content="EcoScan AI — escaneie, descubra e descarte melhor.">
+  <link rel="privacy-policy" href="https://ecoscanai-66682.web.app/privacy-policy.html">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="EcoScan AI">
@@ -13,14 +14,35 @@
   <style>
     html,body { margin:0; background:#071008; color:#ecf8ee; }
     #boot { font:16px system-ui; padding:48px 24px; text-align:center; }
+    #privacy-notice { position:fixed; z-index:10000; inset:auto 16px 16px; max-width:720px; margin:auto; padding:16px; border:1px solid #46634b; border-radius:16px; background:#102016; color:#ecf8ee; box-shadow:0 8px 32px #0008; font:14px/1.5 system-ui,sans-serif; }
+    #privacy-notice[hidden] { display:none; }
+    #privacy-notice a { color:#a8f0a5; }
+    #privacy-notice button { margin-top:10px; padding:9px 16px; border:0; border-radius:10px; background:#a8f0a5; color:#102016; font-weight:700; cursor:pointer; }
   </style>
 </head>
 <body>
   <div id="boot" role="status">Abrindo EcoScan AI…</div>
+  <aside id="privacy-notice" aria-label="Aviso de privacidade" role="region">
+    O EcoScan AI usa armazenamento local essencial para manter a sessão, preferências e dados do modo visitante. Esta versão não usa anúncios nem analytics comportamental. Este aviso não substitui o aceite dos Termos de Uso e da Política de Privacidade no cadastro.
+    <a href="privacy-policy.html">Política de Privacidade</a> · <a href="cookies.html">Cookies e armazenamento</a>
+    <br><button id="privacy-notice-dismiss" type="button">Entendi</button>
+  </aside>
   <!-- Models load only when the scanner opens, never before the login/intro. -->
   <script src="scanner.js" defer></script>
   <script src="flutter_bootstrap.js" async></script>
   <script>
+    const privacyNotice = document.getElementById('privacy-notice');
+    try {
+      if (localStorage.getItem('ecoscan_privacy_notice_v1') === 'seen') {
+        privacyNotice.hidden = true;
+      }
+    } catch (_) {
+      // The notice remains visible when browser storage is unavailable.
+    }
+    document.getElementById('privacy-notice-dismiss').addEventListener('click', () => {
+      try { localStorage.setItem('ecoscan_privacy_notice_v1', 'seen'); } catch (_) {}
+      privacyNotice.hidden = true;
+    });
     window.addEventListener('flutter-first-frame', () => document.getElementById('boot')?.remove());
   </script>
 </body>

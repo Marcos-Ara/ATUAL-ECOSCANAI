@@ -3,9 +3,11 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_config.dart';
+import '../legal/legal_documents.dart';
 import '../services/auth_session.dart';
 import '../state/ecoscan_store.dart';
 import 'learning_samples_review_screen.dart';
+import 'legal_document_screen.dart';
 import 'profile_screen.dart';
 import 'community_screens.dart';
 
@@ -91,6 +93,52 @@ class SettingsScreen extends StatelessWidget {
             trailing: const Icon(Icons.open_in_new),
             onTap: () => _openWebPage(context),
           ),
+          const Divider(),
+          Text(
+            'Privacidade e suporte',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          ListTile(
+            leading: const Icon(Icons.privacy_tip_outlined),
+            title: const Text('Política de Privacidade'),
+            onTap: () => _openLegal(context, LegalDocumentKind.privacy),
+          ),
+          ListTile(
+            leading: const Icon(Icons.article_outlined),
+            title: const Text('Termos de Uso'),
+            onTap: () => _openLegal(context, LegalDocumentKind.terms),
+          ),
+          ListTile(
+            leading: const Icon(Icons.cookie_outlined),
+            title: const Text('Cookies e Rastreamento'),
+            onTap: () => _openLegal(context, LegalDocumentKind.cookies),
+          ),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: const Text('Cancelamento e Reembolso'),
+            onTap: () => _openLegal(context, LegalDocumentKind.refunds),
+          ),
+          ListTile(
+            leading: const Icon(Icons.support_agent_outlined),
+            title: const Text('Falar com suporte'),
+            subtitle: const Text('mmmarcosviniciusaraujo@gmail.com'),
+            onTap: () => _openSupport(context),
+          ),
+          ListTile(
+            leading: const Icon(Icons.verified_outlined),
+            title: const Text('Créditos e Licenças'),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => const ThirdPartyLicensesScreen(),
+              ),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.info_outline),
+            title: const Text('Versão do aplicativo'),
+            subtitle: Text(AppConfig.appVersion),
+          ),
           ListTile(
             leading: const Icon(Icons.psychology_outlined),
             title: const Text('Correções e amostras para melhoria'),
@@ -141,10 +189,28 @@ class SettingsScreen extends StatelessWidget {
               auth.isGuest ? 'Sair do modo visitante' : 'Sair da conta',
               style: const TextStyle(color: Colors.redAccent),
             ),
-            onTap: () async {
-              store.switchUser(null);
-              await auth.signOut();
-            },
+            onTap: auth.signOutInProgress
+                ? null
+                : () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    store.switchUser(null);
+                    var localOnly = false;
+                    try {
+                      await auth.signOut();
+                    } catch (_) {
+                      localOnly = true;
+                      await auth.clearLocalAuthSession();
+                    }
+                    if (localOnly && messenger.mounted) {
+                      messenger.showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Você saiu deste aparelho. Sem conexão, a sessão remota pode continuar ativa. Para encerrá-la, conecte-se, entre novamente e saia da conta outra vez.',
+                          ),
+                        ),
+                      );
+                    }
+                  },
           ),
         ],
       ),
@@ -187,6 +253,30 @@ class SettingsScreen extends StatelessWidget {
     if (!opened && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Não foi possível abrir a página web.')),
+      );
+    }
+  }
+
+  static void _openLegal(BuildContext context, LegalDocumentKind kind) {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => LegalDocumentScreen(documentKind: kind),
+      ),
+    );
+  }
+
+  static Future<void> _openSupport(BuildContext context) async {
+    final opened = await launchUrl(
+      Uri(
+        scheme: 'mailto',
+        path: 'mmmarcosviniciusaraujo@gmail.com',
+        queryParameters: {'subject': 'EcoScan AI — suporte'},
+      ),
+    );
+    if (!opened && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não foi possível abrir o e-mail.')),
       );
     }
   }

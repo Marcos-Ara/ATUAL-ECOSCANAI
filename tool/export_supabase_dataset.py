@@ -6,21 +6,21 @@ import argparse
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
+
+if __package__:
+    from .supabase_url import validate_supabase_url
+else:
+    from supabase_url import validate_supabase_url
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("work/ecoscan-dataset"))
     parser.add_argument("--url", default=os.environ.get("SUPABASE_URL", ""))
-    parser.add_argument(
-        "--service-role-key",
-        default=os.environ.get("SUPABASE_SERVICE_ROLE_KEY", ""),
-    )
     return parser.parse_args()
 
 
@@ -50,16 +50,20 @@ def valid_box(annotation: dict[str, object]) -> tuple[float, float, float, float
     return ((left + right) / 2, (top + bottom) / 2, right - left, bottom - top)
 
 
-def safe_name(value: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_-]+", "_", value).strip("_") or "sample"
+def sample_file_stem(index: int) -> str:
+    if index < 0:
+        raise ValueError("O índice da amostra não pode ser negativo.")
+    return f"sample_{index:06d}"
 
 
 def main() -> None:
     args = parse_args()
-    base_url = args.url.rstrip("/")
-    key = args.service_role_key
-    if not base_url.startswith("https://") or not key:
-        raise ValueError("Defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY")
+    base_url = validate_supabase_url(args.url)
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not key:
+        raise ValueError(
+            "Defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY no ambiente."
+        )
     query = urlencode(
         {
             "select": (
@@ -111,9 +115,7 @@ def main() -> None:
             existing_val = any(item["split"] == "val" for item in manifest)
             if not existing_val:
                 split = "val"
-        file_stem = safe_name(
-            f"{str(row['usuario_id'])[:8]}_{row['id_amostra_cliente']}"
-        )
+        file_stem = sample_file_stem(index)
         storage_path = str(row["caminho_arquivo"])
         image_url = (
             f"{base_url}/storage/v1/object/authenticated/ecoscan-training/"
@@ -131,7 +133,7 @@ def main() -> None:
         )
         manifest.append(
             {
-                "id_amostra_cliente": row["id_amostra_cliente"],
+                "sample": file_stem,
                 "split": split,
                 "rotulos": [label for label, _ in annotations],
             }
