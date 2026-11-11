@@ -50,8 +50,10 @@ abstract final class LegalDocuments {
             '(material identificado, categoria, confiança do modelo, data, '
             'orientação de descarte e, quando disponível, localização), '
             'correções enviadas, fotos escolhidas para salvar, foto e nome do '
-            'perfil, preferências e conquistas. No modo visitante, histórico e '
-            'preferências ficam no aparelho.',
+            'perfil, preferências, conquistas e versões dos documentos legais '
+            'aceitos. No modo visitante, histórico e preferências ficam no '
+            'aparelho. Alterações ainda não sincronizadas permanecem no '
+            'armazenamento local até que a conexão volte.',
       ),
       LegalDocumentSection(
         'Correções e treinamento',
@@ -90,8 +92,10 @@ abstract final class LegalDocuments {
         'Anúncios, cookies e armazenamento local',
         'A versão do app revisada não inclui SDK de anúncios nem ferramenta '
             'de analytics comportamental. O navegador e o app usam '
-            'armazenamento essencial para manter a sessão, preferências e '
-            'dados locais do modo visitante. Consulte também “Cookies e '
+            'armazenamento essencial para manter a sessão, preferências, '
+            'dados do modo visitante e alterações pendentes de sincronização. '
+            'Se você apagar esses dados antes da sincronização, as alterações '
+            'locais podem ser perdidas. Consulte também “Cookies e '
             'Rastreamento” nas configurações.',
       ),
       LegalDocumentSection(
@@ -191,7 +195,12 @@ abstract final class LegalDocuments {
       LegalDocumentSection(
         'Disponibilidade e serviços de terceiros',
         'Recursos podem depender de internet, permissões, aparelhos '
-            'compatíveis e serviços de terceiros. Podem ocorrer interrupções '
+            'compatíveis e serviços de terceiros. O modo visitante permite '
+            'usar recursos locais e salvar o histórico neste dispositivo sem '
+            'internet. Uma sessão de conta já iniciada também pode guardar '
+            'alterações localmente e sincronizá-las depois. Criar conta, entrar '
+            'novamente e sincronizar dados exigem conexão; o scanner web pode '
+            'precisar baixar bibliotecas de análise. Podem ocorrer interrupções '
             'ou mudanças. Serviços externos e componentes de código aberto '
             'seguem suas próprias licenças, disponíveis em “Créditos e '
             'Licenças”.',

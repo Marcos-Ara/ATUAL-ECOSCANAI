@@ -4,6 +4,9 @@
   },
   "hosting": {
     "public": "build/web",
+    "predeploy": [
+      "node tool/build_web.mjs"
+    ],
     "headers": [
       {
         "source": "**",

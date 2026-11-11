@@ -325,7 +325,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         const Padding(
                           padding: EdgeInsets.only(top: 7),
                           child: Text(
-                            'Modo visitante: o histórico fica somente neste dispositivo.',
+                            'Sem internet? Continue sem conta para usar recursos locais e salvar o histórico neste dispositivo. Login, cadastro e sincronização precisam de conexão.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: AppColors.muted,

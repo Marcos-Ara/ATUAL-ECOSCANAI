@@ -35,7 +35,7 @@ Informe a URL pública da Política de Privacidade nas fichas do Google Play e d
 - **Supabase é a fonte principal da conta.** Supabase Auth mantém o login; o Postgres guarda leituras, correções, preferências e conquistas; o Storage privado `ecoscan-account-data` guarda fotos de perfil, leituras e correções. `ecoscan-training` recebe imagens somente quando a pessoa envia uma amostra com consentimento.
 - **Firebase Hosting publica a versão Web.** A integração do app com Firebase Auth/Firestore está desativada. Os dados da conta ficam no Supabase; documentos legados do Firestore são removidos pelo fluxo de exclusão.
 - **Firebase Storage não é usado.** As fotos ficam no Storage privado do Supabase. Os registros sem foto também podem ser sincronizados.
-- **Sem conta:** os dados ficam neste aparelho. Sem internet, ações de conta ainda não confirmadas ficam temporariamente em uma fila local. Ações que nunca chegaram ao servidor não podem ser recuperadas após apagar ou desinstalar o app.
+- **Sem internet:** o modo visitante abre sem conta e mantém histórico e preferências neste aparelho. Uma sessão de conta já iniciada também guarda leituras, configurações e confirmações de documentos localmente para sincronizar depois. Entrar ou criar uma conta e sincronizar com a nuvem exigem conexão. A classificação no Android usa o modelo incluído; o scanner web pode precisar baixar bibliotecas de análise. Apagar ou desinstalar o app antes da sincronização pode remover alterações pendentes.
 
 As alterações são enviadas em segundo plano. Depois da confirmação do Supabase, o app remove do cache local a cópia completa sincronizada e mantém apenas as pendências. Ao entrar de novo na mesma conta, os dados são restaurados. Uma restauração não dispara novamente avisos de conquistas já obtidas.
 
@@ -59,11 +59,11 @@ Os documentos legais do app são implementações técnicas iniciais baseadas no
 
 ## Web e app
 
-O Android e o Web são compilados da mesma base Flutter e usam o mesmo projeto Supabase. Entrando com a mesma conta, leituras, correções, foto de perfil e preferências são sincronizadas entre aparelhos. A sincronização exige conexão e as migrações Supabase correspondentes; sem conta, os dados permanecem locais.
+O Android e o Web são compilados da mesma base Flutter e usam o mesmo projeto Supabase. Entrando com a mesma conta, leituras, correções, foto de perfil e preferências são sincronizadas entre aparelhos. A aceitação de Termos e Política também usa a mesma tela nas duas plataformas; quando estiver offline, ela fica na fila local e é enviada ao Supabase ao reconectar. A sincronização exige conexão e as migrações Supabase correspondentes; sem conta, os dados permanecem locais.
 
 As telas de perfil e conta usam a mesma implementação nas duas plataformas. O scanner também está disponível no Web, mas o motor de detecção varia: o Android executa YOLO pelo runtime nativo, enquanto o navegador usa TensorFlow.js, pois o plugin YOLO/TFLite do app não executa em navegadores. Câmera, permissões e resultados podem variar conforme o aparelho e o navegador.
 
-O site publicado usa `https://ecoscanai-66682.web.app`. Uma nova publicação no Firebase Hosting atualiza esse mesmo endereço; não é necessário criar um link diferente.
+O site publicado usa `https://ecoscanai-66682.web.app`. Uma nova publicação no Firebase Hosting atualiza esse mesmo endereço; não é necessário criar um link diferente. O predeploy do Hosting chama `tool/build_web.mjs`, gera `build/web` com a configuração do app e interrompe a publicação caso o build falhe.
 
 ## Configuração Firebase
 
@@ -100,7 +100,7 @@ Para gerar Android e Web:
 & $flutter build web --release --no-web-resources-cdn --dart-define-from-file=config/mobile.json
 ```
 
-O APK sai em `build/app/outputs/flutter-apk/app-release.apk`; a Web sai em `build/web`. Publique o Hosting depois de gerar a Web com `firebase.cmd deploy --only hosting --project ecoscanai-66682`.
+O APK sai em `build/app/outputs/flutter-apk/app-release.apk`; a Web sai em `build/web`. O predeploy do Firebase chama `tool/build_web.mjs` e gera a Web antes de publicar. No PowerShell, defina `FLUTTER_ROOT` e rode `firebase.cmd deploy --only hosting --project ecoscanai-66682`.
 
 ## Segurança e distribuição
 

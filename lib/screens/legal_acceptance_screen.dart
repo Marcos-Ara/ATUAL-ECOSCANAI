@@ -24,12 +24,22 @@ class _LegalAcceptanceScreenState extends State<LegalAcceptanceScreen> {
       _message = null;
     });
     try {
-      await context.read<AuthSession>().acceptLegalDocuments();
-    } catch (_) {
+      final synced = await context.read<AuthSession>().acceptLegalDocuments();
+      if (mounted && !synced) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Confirmação salva neste dispositivo. Será sincronizada quando a internet voltar.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
       if (mounted) {
         setState(
-          () => _message =
-              'Não foi possível registrar sua confirmação. Verifique a conexão e tente novamente.',
+          () => _message = error is AuthFailure
+              ? error.toString()
+              : 'Não foi possível salvar sua confirmação neste dispositivo. Tente novamente.',
         );
       }
     } finally {
@@ -52,8 +62,10 @@ class _LegalAcceptanceScreenState extends State<LegalAcceptanceScreen> {
           const Text(
             'Os documentos do EcoScan AI foram atualizados. Seu aceite dos '
             'Termos e a confirmação de leitura da Política de Privacidade '
-            'ficarão registrados na sua conta. Isso não substitui o '
-            'consentimento separado para enviar amostras de treinamento.',
+            'serão registrados na sua conta. Sem internet, a confirmação fica '
+            'salva neste dispositivo e sincroniza quando a conexão voltar. '
+            'Isso não substitui o consentimento separado para enviar amostras '
+            'de treinamento.',
           ),
           const SizedBox(height: 14),
           LegalAcceptanceCheckboxes(

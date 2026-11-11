@@ -103,7 +103,12 @@ class ScanService {
     }
 
     if (!live && !result.isKnown && AppConfig.useSupabaseCatalog) {
-      final remote = await _supabaseResolver.resolve(candidates);
+      final remote = await _supabaseResolver
+          .resolve(candidates)
+          .timeout(
+            const Duration(seconds: 3),
+            onTimeout: () => null,
+          );
       if (remote != null) result = remote;
     }
 

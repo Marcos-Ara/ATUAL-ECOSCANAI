@@ -47,8 +47,12 @@ class _SessionGateState extends State<SessionGate> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleState = state;
-    if (!mounted || !AppConfig.syncSupabaseHistory) return;
+    if (!mounted) return;
     final auth = context.read<AuthSession>();
+    if (state == AppLifecycleState.resumed) {
+      unawaited(auth.syncPendingLegalAcceptance());
+    }
+    if (!AppConfig.syncSupabaseHistory) return;
     final userId = auth.account?.uid;
     if (auth.isGuest || userId == null) return;
     final store = context.read<EcoScanStore>();
@@ -69,12 +73,12 @@ class _SessionGateState extends State<SessionGate> with WidgetsBindingObserver {
   }
 
   void _retryPendingAccountSync() {
-    if (!mounted ||
-        !AppConfig.syncSupabaseHistory ||
-        _lifecycleState != AppLifecycleState.resumed) {
-      return;
-    }
+    if (!mounted || _lifecycleState != AppLifecycleState.resumed) return;
     final auth = context.read<AuthSession>();
+    if (!auth.isGuest && auth.account != null) {
+      unawaited(auth.syncPendingLegalAcceptance());
+    }
+    if (!AppConfig.syncSupabaseHistory) return;
     final userId = auth.account?.uid;
     if (auth.isGuest || userId == null) return;
     final store = context.read<EcoScanStore>();

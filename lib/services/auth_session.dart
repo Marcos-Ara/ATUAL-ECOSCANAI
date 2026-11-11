@@ -69,6 +69,8 @@ class AuthFailure implements Exception {
     'EMAIL_NOT_CONFIRMED' => 'Confirme seu e-mail antes de entrar.',
     'LEGAL_ACCEPTANCE_REQUIRED' =>
       'Leia a Política de Privacidade e aceite os Termos de Uso para continuar.',
+    'LOCAL_LEGAL_ACCEPTANCE_SAVE' =>
+      'Não foi possível salvar sua confirmação neste dispositivo. Libere espaço e tente novamente.',
     'EMAIL_DELIVERY_NOT_CONFIGURED' =>
       'O Supabase não conseguiu enviar o e-mail. Configure um SMTP para enviar mensagens a esse endereço.',
     'EMAIL_IN_USE' => 'Esse e-mail já está vinculado a outra conta.',
@@ -100,6 +102,8 @@ class AuthSession extends ChangeNotifier {
   static const guestUserId = 'guest-local';
   static const _pendingGoogleLegalAcceptanceKey =
       'ecoscan.legal.pending_google_acceptance.v1';
+  static const _pendingLegalAcceptanceKeyPrefix =
+      'ecoscan.legal.pending_acceptance.v1.';
 
   // ============================================================
   // REDIRECT DO APP MOBILE
@@ -121,6 +125,7 @@ class AuthSession extends ChangeNotifier {
     // initialization. Start from that value instead of running a second restore
     // pass from the UI, which caused duplicate auth-state rebuilds.
     _applyUser(_client.auth.currentUser);
+    unawaited(_restoreLocalLegalAcceptance());
     unawaited(refreshProfileName());
     unawaited(_syncFirebaseSession());
 
@@ -136,6 +141,7 @@ class AuthSession extends ChangeNotifier {
         if (data.event == AuthChangeEvent.signedIn ||
             data.event == AuthChangeEvent.initialSession) {
           unawaited(refreshProfileName());
+          unawaited(_restoreLocalLegalAcceptance());
         }
         unawaited(_syncFirebaseSession());
 
@@ -173,6 +179,8 @@ class AuthSession extends ChangeNotifier {
   final Map<String, String> _profileNameCache = <String, String>{};
   final Map<String, Future<void>> _profileNameReads = <String, Future<void>>{};
   final Map<String, int> _profileNameVersions = <String, int>{};
+  final Set<String> _locallyAcceptedLegalUsers = <String>{};
+  Future<bool>? _legalAcceptanceSync;
   String? _pendingEmailChange;
 
   String? get pendingEmailChange => _pendingEmailChange;
@@ -273,6 +281,7 @@ class AuthSession extends ChangeNotifier {
 
   bool get needsLegalAcceptance {
     if (account == null || isGuest) return false;
+    if (_locallyAcceptedLegalUsers.contains(account!.uid)) return false;
     final metadata =
         _client.auth.currentUser?.userMetadata ?? const <String, dynamic>{};
     return metadata['legal_terms_version'] != LegalDocumentVersions.terms ||
@@ -284,18 +293,103 @@ class AuthSession extends ChangeNotifier {
     'legal_privacy_version': LegalDocumentVersions.privacy,
   };
 
-  Future<void> acceptLegalDocuments() async {
-    if (_client.auth.currentUser == null) {
+  String get _legalAcceptanceFingerprint =>
+      '${LegalDocumentVersions.terms}|${LegalDocumentVersions.privacy}';
+
+  String _pendingLegalAcceptanceKey(String userId) =>
+      '$_pendingLegalAcceptanceKeyPrefix$userId';
+
+  Future<void> _saveLocalLegalAcceptance(String userId) async {
+    final preferences = await SharedPreferences.getInstance();
+    final saved = await preferences.setString(
+      _pendingLegalAcceptanceKey(userId),
+      _legalAcceptanceFingerprint,
+    );
+    if (!saved) throw const AuthFailure('LOCAL_LEGAL_ACCEPTANCE_SAVE');
+    _locallyAcceptedLegalUsers.add(userId);
+  }
+
+  Future<void> _restoreLocalLegalAcceptance() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (_client.auth.currentUser?.id != user.id) return;
+      final key = _pendingLegalAcceptanceKey(user.id);
+      final saved = preferences.getString(key);
+      if (saved != _legalAcceptanceFingerprint) {
+        if (saved != null) await preferences.remove(key);
+        return;
+      }
+      if (_locallyAcceptedLegalUsers.add(user.id)) notifyListeners();
+      unawaited(syncPendingLegalAcceptance());
+    } catch (_) {
+      // The account remains usable; a new legal confirmation can be saved later.
+    }
+  }
+
+  /// Stores the user's choice first, so accepting updated documents does not
+  /// require an internet connection. Cloud metadata is retried in background.
+  Future<bool> acceptLegalDocuments() async {
+    final user = _client.auth.currentUser;
+    if (user == null) {
       throw const AuthFailure('AUTH', 'Entre na sua conta para continuar.');
     }
+    await _saveLocalLegalAcceptance(user.id);
+    final sync = syncPendingLegalAcceptance();
+    final synced = await sync.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => false,
+    );
+    notifyListeners();
+    return synced;
+  }
+
+  /// Retries legal acceptance metadata without blocking local app access.
+  Future<bool> syncPendingLegalAcceptance() {
+    final running = _legalAcceptanceSync;
+    if (running != null) return running;
+    final operation = _syncPendingLegalAcceptance();
+    _legalAcceptanceSync = operation;
+    return operation.whenComplete(() {
+      if (identical(_legalAcceptanceSync, operation)) {
+        _legalAcceptanceSync = null;
+      }
+    });
+  }
+
+  Future<bool> _syncPendingLegalAcceptance() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return false;
     try {
-      final response = await _client.auth.updateUser(
-        UserAttributes(data: _legalAcceptanceMetadata()),
-      );
+      final preferences = await SharedPreferences.getInstance();
+      final key = _pendingLegalAcceptanceKey(user.id);
+      final saved = preferences.getString(key);
+      if (saved == null) return true;
+      if (saved != _legalAcceptanceFingerprint) {
+        _locallyAcceptedLegalUsers.remove(user.id);
+        await preferences.remove(key);
+        notifyListeners();
+        return false;
+      }
+      _locallyAcceptedLegalUsers.add(user.id);
+      final metadata = user.userMetadata ?? const <String, dynamic>{};
+      if (metadata['legal_terms_version'] == LegalDocumentVersions.terms &&
+          metadata['legal_privacy_version'] == LegalDocumentVersions.privacy) {
+        await preferences.remove(key);
+        return true;
+      }
+      final response = await _client.auth
+          .updateUser(UserAttributes(data: _legalAcceptanceMetadata()))
+          .timeout(const Duration(seconds: 5));
+      if (_client.auth.currentUser?.id != user.id) return false;
       _applyUser(response.user ?? _client.auth.currentUser);
+      await preferences.remove(key);
       notifyListeners();
-    } catch (error) {
-      throw _failureFor(error);
+      return true;
+    } catch (_) {
+      // Keep the accepted versions locally and retry when internet returns.
+      return false;
     }
   }
 
@@ -307,15 +401,13 @@ class AuthSession extends ChangeNotifier {
       }
       final user = _client.auth.currentUser;
       if (user == null) return;
-      final response = await _client.auth.updateUser(
-        UserAttributes(data: _legalAcceptanceMetadata()),
-      );
-      _applyUser(response.user ?? _client.auth.currentUser);
+      await _saveLocalLegalAcceptance(user.id);
       await preferences.remove(_pendingGoogleLegalAcceptanceKey);
       notifyListeners();
+      unawaited(syncPendingLegalAcceptance());
     } catch (_) {
       authNotice =
-          'Confirme os Termos de Uso e a leitura da Política de Privacidade para continuar.';
+          'Não foi possível salvar o aceite neste dispositivo. Tente novamente.';
       notifyListeners();
     }
   }
