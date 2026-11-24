@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_config.dart';
 import '../core/app_theme.dart';
@@ -40,6 +41,8 @@ enum _CaptureResultAction { correct, save, continueScanning }
 
 class ScannerScreenState extends State<ScannerScreen>
     with WidgetsBindingObserver {
+  static const _cameraPurposeAcceptedKey = 'scanner_camera_purpose_accepted_v1';
+
   late final _scanner = widget.scanner ?? ScanService();
   final _picker = ImagePicker();
   final _liveYoloController = LiveYoloCameraController();
@@ -59,6 +62,7 @@ class ScannerScreenState extends State<ScannerScreen>
   Timer? _liveTimer;
   bool _active = true;
   bool _cameraPurposeAccepted = false;
+  Future<bool>? _cameraPurposeAcceptanceTask;
   bool _selecting = false;
   bool _loading = true;
   bool _busy = false;
@@ -119,8 +123,33 @@ class ScannerScreenState extends State<ScannerScreen>
     });
   }
 
-  Future<bool> _ensureCameraPurposeAccepted() async {
-    if (_cameraPurposeAccepted) return true;
+  Future<bool> _ensureCameraPurposeAccepted() {
+    if (_cameraPurposeAccepted) return Future.value(true);
+    final pending = _cameraPurposeAcceptanceTask;
+    if (pending != null) return pending;
+
+    final task = _loadOrRequestCameraPurposeAcceptance();
+    _cameraPurposeAcceptanceTask = task;
+    return task.whenComplete(() {
+      if (identical(_cameraPurposeAcceptanceTask, task)) {
+        _cameraPurposeAcceptanceTask = null;
+      }
+    });
+  }
+
+  Future<bool> _loadOrRequestCameraPurposeAcceptance() async {
+    SharedPreferences? preferences;
+    try {
+      preferences = await SharedPreferences.getInstance();
+      if (preferences.getBool(_cameraPurposeAcceptedKey) == true) {
+        _cameraPurposeAccepted = true;
+        return true;
+      }
+    } catch (_) {
+      // If local storage is unavailable, ask in this session and continue.
+    }
+    if (!mounted) return false;
+
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -144,6 +173,13 @@ class ScannerScreenState extends State<ScannerScreen>
       ),
     );
     _cameraPurposeAccepted = accepted == true;
+    if (_cameraPurposeAccepted && preferences != null) {
+      try {
+        await preferences.setBool(_cameraPurposeAcceptedKey, true);
+      } catch (_) {
+        // The scanner remains usable even if the preference cannot be saved.
+      }
+    }
     return _cameraPurposeAccepted;
   }
 
