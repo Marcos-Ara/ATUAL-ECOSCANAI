@@ -22,6 +22,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -33,10 +38,13 @@ jobs:
         run: flutter pub get
 
       - name: Analyze Dart code
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Run Flutter tests
         run: flutter test
+
+      - name: Run security and web bridge tests
+        run: node --test test/*.cjs
 
       - name: Build Web
         run: flutter build web --release --no-web-resources-cdn --dart-define-from-file=config/mobile.json

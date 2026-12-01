@@ -69,7 +69,9 @@ As telas de perfil e conta usam a mesma implementação nas duas plataformas. O 
 
 O site publicado usa `https://ecoscanai-66682.web.app`. Uma nova publicação no Firebase Hosting atualiza esse mesmo endereço; não é necessário criar um link diferente. O predeploy do Hosting chama `tool/build_web.mjs`, gera `build/web` com a configuração do app e interrompe a publicação caso o build falhe.
 
-O projeto está na versão oficial **5.0** (`5.0.0+55` para build Android). Correções futuras podem manter o nome de lançamento 5.0; para instalar uma compilação corrigida por cima de outra, o código interno Android precisa continuar aumentando.
+O projeto está na versão oficial **5.0** (`5.0.0+56` para build Android). Correções futuras podem manter o nome de lançamento 5.0; para instalar uma compilação corrigida por cima de outra, o código interno Android precisa continuar aumentando.
+
+O link atual para baixar o APK fica em `config/mobile.json`, na chave `ECOSCAN_APK_DOWNLOAD_URL`. O mesmo valor é usado na compilação Android e na Web. Ao publicar um APK novo no GitHub Releases, atualize essa chave e reconstrua/publice a Web.
 
 O workflow `.github/workflows/build-and-deploy.yml` valida o Flutter, executa os testes, cria o site e APK e, após um push para `main`, publica o site no Hosting. Para habilitar a publicação automática, cadastre nas configurações do repositório GitHub o segredo `FIREBASE_SERVICE_ACCOUNT_ECOSCANAI_66682` com o JSON de uma conta de serviço autorizada no projeto Firebase `ecoscanai-66682`. Pull requests apenas validam e geram artefatos; eles não publicam o site.
 
@@ -94,26 +96,6 @@ A exclusão de conta exige aplicar `supabase/migrations/202611100001_skip_ecosca
 ## Abrir e verificar no Windows
 
 Extraia o ZIP e abra no PowerShell a pasta que contém `pubspec.yaml`. Para reproduzir a compilação, use Flutter 3.50.1 (Dart 3.14.0) e Android Studio com Android SDK. Para evitar falhas do Gradle e do compilador do Flutter no Windows, deixe o SDK em um caminho ASCII curto, como `C:\src\flutter`, fora de `OneDrive\Área de Trabalho`.
-
-```powershell
-$env:FLUTTER_ROOT = 'C:\src\flutter'
-$env:Path = "$env:FLUTTER_ROOT\bin;" + $env:Path
-flutter doctor
-```
-
-Para iniciar a versão Web local com o retorno de login do Supabase na mesma origem, rode o script abaixo e mantenha a janela aberta enquanto testa o login. O endereço local será `http://localhost:3000`.
-
-```powershell
-.\tool\run_web.ps1
-```
-
-Para resolver dependências, analisar, testar e compilar Web e APK com as mesmas definições do app, rode:
-
-```powershell
-.\tool\build_all.ps1
-```
-
-O APK sai em `build/app/outputs/flutter-apk/app-release.apk`; a Web sai em `build/web`. O workflow ativo `.github/workflows/build-and-deploy.yml` compila as duas versões em cada envio à branch `main`, guarda os artefatos na aba Actions e publica a Web no Firebase Hosting se o segredo de deploy estiver configurado.
 
 ## Segurança e distribuição
 

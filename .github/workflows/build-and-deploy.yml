@@ -1,0 +1,73 @@
+name: Validate and publish EcoScan AI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-build-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+
+      - name: Resolve Flutter packages
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Run security and web bridge tests
+        run: node --test test/*.cjs
+
+      - name: Build Web
+        run: flutter build web --release --no-web-resources-cdn --dart-define-from-file=config/mobile.json
+
+      - name: Build Android APK
+        run: flutter build apk --release --dart-define-from-file=config/mobile.json
+
+      - name: Save build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecoscan-ai-5.0
+          path: |
+            build/web/
+            build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish Firebase Hosting live site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: FirebaseExtended/action-hosting-deploy@v0.11.0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ECOSCANAI_66682 }}
+          projectId: ecoscanai-66682
+          channelId: live

@@ -6,7 +6,8 @@ abstract final class AppConfig {
   static const donationUrl = '$webUrl/donate.html';
   static const apkDownloadUrl = String.fromEnvironment(
     'ECOSCAN_APK_DOWNLOAD_URL',
-    defaultValue: '',
+    defaultValue:
+        'https://github.com/Marcos-Ara/ATUAL-ECOSCANAI/releases/download/APK/app-release.apk',
   );
   static const defaultLatitude = -23.5505;
   static const defaultLongitude = -46.6333;
