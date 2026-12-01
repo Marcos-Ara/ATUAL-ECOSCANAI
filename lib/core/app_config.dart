@@ -1,8 +1,9 @@
 abstract final class AppConfig {
   static const appName = 'EcoScan AI';
-  static const appVersion = '3.4.26+51';
+  static const appVersion = '5.0';
   static const packageName = 'br.com.ecoscan.ecoscan_mobile';
   static const webUrl = 'https://ecoscanai-66682.web.app';
+  static const donationUrl = '$webUrl/donate.html';
   static const apkDownloadUrl = String.fromEnvironment(
     'ECOSCAN_APK_DOWNLOAD_URL',
     defaultValue: '',

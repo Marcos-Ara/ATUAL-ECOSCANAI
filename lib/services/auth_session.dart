@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/backend_config.dart';
+import '../core/donation_access_policy.dart';
 import '../legal/legal_document_versions.dart';
 import 'firebase_account_backup_service.dart';
 import 'firebase_session_bridge.dart';
@@ -256,6 +257,19 @@ class AuthSession extends ChangeNotifier {
   String? _pendingVerificationEmail;
 
   bool get isGuest => guestMode && account == null;
+
+  User? get currentSupabaseUser => _client.auth.currentUser;
+
+  bool get hasGoogleIdentity {
+    final user = _client.auth.currentUser;
+    if (account == null || isGuest || user == null) return false;
+    return DonationAccessPolicy.hasGoogleIdentity(
+      appMetadata: user.appMetadata,
+      identityProviders:
+          user.identities?.map((identity) => identity.provider) ??
+          const <String>[],
+    );
+  }
 
   String? get verificationEmail {
     final email = account?.email;

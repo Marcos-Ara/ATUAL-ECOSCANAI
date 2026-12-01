@@ -10,6 +10,7 @@ import 'learning_samples_review_screen.dart';
 import 'legal_document_screen.dart';
 import 'profile_screen.dart';
 import 'community_screens.dart';
+import 'donation_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({required this.onOpenMap, super.key});
@@ -79,6 +80,16 @@ class SettingsScreen extends StatelessWidget {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute<void>(builder: (_) => const CreatorsScreen()),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.favorite_outline),
+            title: const Text('Apoiar o criador'),
+            subtitle: const Text('Doação por PIX'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const DonationScreen()),
             ),
           ),
           ListTile(

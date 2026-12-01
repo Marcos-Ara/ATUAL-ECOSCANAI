@@ -9,6 +9,7 @@ import 'package:ecoscan_mobile/screens/scanner_screen.dart';
 import 'package:ecoscan_mobile/screens/profile_screen.dart';
 import 'package:ecoscan_mobile/screens/history_screen.dart';
 import 'package:ecoscan_mobile/screens/community_screens.dart';
+import 'package:ecoscan_mobile/screens/donation_screen.dart';
 import 'package:ecoscan_mobile/screens/settings_screen.dart';
 import 'package:ecoscan_mobile/services/auth_session.dart';
 import 'package:ecoscan_mobile/state/ecoscan_store.dart';
@@ -113,6 +114,42 @@ void main() {
     expect(find.textContaining('Visitante'), findsWidgets);
     expect(find.text('Iniciar Escaneamento'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('doação pede login Google antes de revelar os valores Pix', (
+    tester,
+  ) async {
+    await tester.pumpWidget(await host(const DonationScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Apoie o EcoScan AI'), findsOneWidget);
+    expect(find.text('Continuar com Google'), findsOneWidget);
+    expect(find.text('R\$ 5'), findsNothing);
+    expect(find.text('Recebedor: MARCOS'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Configurações abre a tela Pix dentro do EcoScan', (tester) async {
+    await tester.pumpWidget(
+      await host(Scaffold(body: SettingsScreen(onOpenMap: () {})), signedIn: true),
+    );
+    await tester.ensureVisible(find.text('Apoiar o criador'));
+    await tester.tap(find.text('Apoiar o criador'));
+    await tester.pumpAndSettle();
+    expect(find.text('Apoiar o EcoScan AI'), findsOneWidget);
+    expect(find.text('Entre com Google para apoiar'), findsOneWidget);
+    expect(find.text('R\$ 5'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('conta sem Google não libera a tela de doação', (tester) async {
+    await tester.pumpWidget(await host(const DonationScreen(), signedIn: true));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Entre com Google para apoiar'), findsOneWidget);
+    expect(find.textContaining('Saia dela em Configurações'), findsOneWidget);
+    expect(find.text('R\$ 5'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('cadastro oferece confirmação de senha', (tester) async {

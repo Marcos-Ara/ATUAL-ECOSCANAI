@@ -1,0 +1,55 @@
+name: Build EcoScan AI Web and Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Build Web
+        run: flutter build web --release --no-web-resources-cdn --dart-define-from-file=config/mobile.json
+
+      - name: Build Android APK
+        run: flutter build apk --release --dart-define-from-file=config/mobile.json
+
+      - name: Save build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecoscan-ai-5.0
+          path: |
+            build/web/
+            build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

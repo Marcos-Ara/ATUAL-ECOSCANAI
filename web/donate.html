@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071008">
+  <meta name="description" content="Apoie o desenvolvimento do EcoScan AI com uma doação via PIX. Escolha o valor e copie o código.">
+  <title>Apoie o EcoScan AI</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #071008; color: #ecf8ee; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+    main { width: min(100%, 540px); text-align: center; padding: clamp(20px, 5vw, 32px); border: 1px solid #46634b; border-radius: 22px; background: #102016; box-shadow: 0 16px 48px #0006; }
+    h1 { margin: 0 0 10px; font-size: clamp(1.7rem, 5vw, 2.3rem); }
+    p { color: #c8d9ca; line-height: 1.6; }
+    .qr { display: block; width: min(100%, 300px); height: auto; margin: 20px auto; border-radius: 12px; background: white; }
+    .recipient { color: #a8f0a5; font-weight: 700; }
+    fieldset { border: 0; padding: 0; margin: 22px 0 14px; }
+    legend, label { display: block; width: 100%; margin-bottom: 10px; font-weight: 700; }
+    .amounts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+    button, a { display: inline-block; min-height: 44px; margin: 5px; padding: 11px 15px; border: 0; border-radius: 10px; background: #a8f0a5; color: #102016; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+    .amounts button { width: 100%; margin: 0; }
+    .amounts button.selected { outline: 3px solid #ecf8ee; outline-offset: 2px; }
+    input { width: min(100%, 250px); min-height: 48px; padding: 10px 14px; border: 1px solid #69846d; border-radius: 10px; background: #071008; color: #ecf8ee; font: inherit; font-size: 1.1rem; text-align: center; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    code { display: block; max-height: 150px; overflow: auto; overflow-wrap: anywhere; margin: 12px 0; padding: 13px; border-radius: 10px; background: #071008; color: #ecf8ee; text-align: left; font-size: .82rem; user-select: all; }
+    #copy-status { min-height: 1.5em; color: #a8f0a5; }
+    .hint { font-size: .9rem; }
+    a.secondary { border: 1px solid #46634b; background: transparent; color: #ecf8ee; }
+    footer { margin-top: 16px; font-size: .82rem; color: #a9b9aa; }
+    @media (max-width: 360px) { .amounts { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Apoie o EcoScan AI</h1>
+    <p>Se este projeto ajuda você, sua contribuição apoia o desenvolvimento e a manutenção do EcoScan AI.</p>
+    <img class="qr" src="pix-qr.svg" alt="QR Code PIX do EcoScan AI">
+    <p class="recipient">Recebedor: MARCOS · Nubank</p>
+    <p class="hint">O QR Code permite digitar o valor no seu banco. Para deixar um valor já preenchido, escolha abaixo e copie o PIX.</p>
+
+    <fieldset>
+      <legend>Escolha um valor e copie o PIX</legend>
+      <div class="amounts" aria-label="Valores sugeridos">
+        <button type="button" data-amount="5,00">R$ 5</button>
+        <button type="button" data-amount="10,00">R$ 10</button>
+        <button type="button" data-amount="20,00">R$ 20</button>
+        <button type="button" data-amount="30,00">R$ 30</button>
+        <button type="button" data-amount="50,00">R$ 50</button>
+        <button type="button" data-amount="100,00">R$ 100</button>
+      </div>
+    </fieldset>
+
+    <label for="amount">Ou digite outro valor (R$)</label>
+    <input id="amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 12,50" aria-describedby="amount-hint">
+    <p id="amount-hint" class="hint">Ao tocar em um valor sugerido, o código PIX é copiado. Para outro valor, digite e toque no botão.</p>
+    <button id="copy-pix" type="button" disabled>Copiar código PIX</button>
+    <p id="copy-status" role="status" aria-live="polite">Escolha ou digite o valor da contribuição.</p>
+    <code id="pix-code" tabindex="0" aria-label="Código PIX copia e cola">O código com o valor escolhido aparecerá aqui.</code>
+    <a class="secondary" href="/">Voltar ao EcoScan AI</a>
+    <footer>Antes de confirmar no Nubank, confira se o recebedor é MARCOS e se o valor está correto.</footer>
+  </main>
+  <script src="pix_code.js"></script>
+  <script>
+    const amountInput = document.getElementById('amount');
+    const copyButton = document.getElementById('copy-pix');
+    const codeElement = document.getElementById('pix-code');
+    const statusElement = document.getElementById('copy-status');
+    let selectedAmount = '';
+
+    function updateCode(value) {
+      const amount = EcoScanPix.parsePixAmount(value);
+      const code = EcoScanPix.createPixCopyPaste(amount);
+      selectedAmount = amount;
+      codeElement.textContent = code;
+      copyButton.disabled = false;
+      copyButton.textContent = 'Copiar PIX de R$ ' + amount.replace('.', ',');
+      statusElement.textContent = 'PIX de R$ ' + amount.replace('.', ',') + ' pronto para copiar.';
+      return code;
+    }
+
+    async function copyCurrentCode() {
+      try {
+        const code = updateCode(amountInput.value);
+        await navigator.clipboard.writeText(code);
+        statusElement.textContent = 'PIX de R$ ' + selectedAmount.replace('.', ',') + ' copiado. Cole no app do seu banco e confira o valor.';
+      } catch (error) {
+        statusElement.textContent = error && error.message && error.message.startsWith('Digite')
+          ? error.message
+          : 'Não foi possível copiar automaticamente. Selecione o código exibido e copie manualmente.';
+        codeElement.focus();
+      }
+    }
+
+    document.querySelectorAll('[data-amount]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        document.querySelectorAll('[data-amount]').forEach((item) => item.classList.remove('selected'));
+        button.classList.add('selected');
+        amountInput.value = button.dataset.amount;
+        try {
+          updateCode(amountInput.value);
+          await navigator.clipboard.writeText(codeElement.textContent);
+          statusElement.textContent = 'PIX de R$ ' + selectedAmount.replace('.', ',') + ' copiado. Cole no app do seu banco e confira o valor.';
+        } catch (error) {
+          statusElement.textContent = 'PIX pronto. Toque em “Copiar PIX” ou selecione o código para copiar manualmente.';
+        }
+      });
+    });
+
+    amountInput.addEventListener('input', () => {
+      document.querySelectorAll('[data-amount]').forEach((item) => item.classList.remove('selected'));
+      try {
+        updateCode(amountInput.value);
+      } catch (error) {
+        selectedAmount = '';
+        copyButton.disabled = true;
+        codeElement.textContent = 'O código com o valor escolhido aparecerá aqui.';
+        statusElement.textContent = error.message;
+      }
+    });
+    copyButton.addEventListener('click', copyCurrentCode);
+  </script>
+</body>
+</html>

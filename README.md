@@ -19,6 +19,7 @@ No Android, a análise usa o detector **YOLOE-26n** preparado para as classes do
 - Termos de Uso e Política de Privacidade com confirmação explícita no cadastro; versões atualizadas pedem nova confirmação.
 - Exclusão da conta e dos dados associados pelo app, com uma página web de solicitação para a Google Play.
 - Canal de suporte, versão do app e tela de créditos/licenças em Configurações.
+- Apoio ao criador dentro do app por PIX. A área exige uma sessão autenticada com identidade Google; ela gera e copia um código com o valor escolhido e não coleta dados bancários nem envia pagamentos.
 
 Os documentos também ficam em páginas públicas no mesmo domínio do app:
 
@@ -27,6 +28,9 @@ Os documentos também ficam em páginas públicas no mesmo domínio do app:
 - Cookies e armazenamento: `https://ecoscanai-66682.web.app/cookies.html`.
 - Cancelamento e reembolso: `https://ecoscanai-66682.web.app/refunds.html`.
 - Exclusão de conta: `https://ecoscanai-66682.web.app/account-deletion.html`.
+- Doações via PIX: `https://ecoscanai-66682.web.app/donate.html`.
+
+Na página de doação, o QR Code fixo permite informar o valor diretamente no banco. Para receber um PIX com valor já preenchido, a pessoa escolhe uma opção ou digita outro valor; o site cria um código copia e cola com esse valor e o identifica como MARCOS no Nubank. A página nunca confirma nem realiza a transferência.
 
 Informe a URL pública da Política de Privacidade nas fichas do Google Play e da App Store. A URL de exclusão deve ser cadastrada também na seção de segurança de dados da Play Console.
 
@@ -65,6 +69,12 @@ As telas de perfil e conta usam a mesma implementação nas duas plataformas. O 
 
 O site publicado usa `https://ecoscanai-66682.web.app`. Uma nova publicação no Firebase Hosting atualiza esse mesmo endereço; não é necessário criar um link diferente. O predeploy do Hosting chama `tool/build_web.mjs`, gera `build/web` com a configuração do app e interrompe a publicação caso o build falhe.
 
+O projeto está na versão oficial **5.0** (`5.0.0+55` para build Android). Correções futuras podem manter o nome de lançamento 5.0; para instalar uma compilação corrigida por cima de outra, o código interno Android precisa continuar aumentando.
+
+O workflow `.github/workflows/build-and-deploy.yml` valida o Flutter, executa os testes, cria o site e APK e, após um push para `main`, publica o site no Hosting. Para habilitar a publicação automática, cadastre nas configurações do repositório GitHub o segredo `FIREBASE_SERVICE_ACCOUNT_ECOSCANAI_66682` com o JSON de uma conta de serviço autorizada no projeto Firebase `ecoscanai-66682`. Pull requests apenas validam e geram artefatos; eles não publicam o site.
+
+Para login Google na Web, autorize no painel Supabase, em Authentication → URL Configuration, as URLs `https://ecoscanai-66682.web.app/**` e `https://ecoscanai-66682.firebaseapp.com/**` em Redirect URLs e use `https://ecoscanai-66682.web.app` como Site URL. No provedor Google, o URI de callback continua sendo o callback Supabase mostrado na configuração do provedor. Em desenvolvimento local, mantenha aberto o terminal que iniciou o site em `http://localhost:3000` até o retorno do Google; fechar o servidor causa `ERR_CONNECTION_REFUSED`. O sucesso do login Android não confirma que o endereço de retorno Web esteja autorizado.
+
 ## Configuração Firebase
 
 Os identificadores Android e Web ficam em `config/mobile.json`. A integração Firebase Auth/Firestore fica desativada no app publicado para evitar uma cópia adicional de dados privados. O Firebase Hosting continua servindo o app web e as páginas públicas. Consulte `FIREBASE_SETUP.md` para publicar as regras que bloqueiam acesso aos dados antigos e manter a exclusão de contas legadas.
@@ -83,24 +93,27 @@ A exclusão de conta exige aplicar `supabase/migrations/202611100001_skip_ecosca
 
 ## Abrir e verificar no Windows
 
-Extraia o ZIP e abra a pasta que contém `pubspec.yaml`. No PowerShell, ajuste `FLUTTER_ROOT` para a instalação Flutter do computador e execute:
+Extraia o ZIP e abra no PowerShell a pasta que contém `pubspec.yaml`. Para reproduzir a compilação, use Flutter 3.50.1 (Dart 3.14.0) e Android Studio com Android SDK. Para evitar falhas do Gradle e do compilador do Flutter no Windows, deixe o SDK em um caminho ASCII curto, como `C:\src\flutter`, fora de `OneDrive\Área de Trabalho`.
 
 ```powershell
-$env:FLUTTER_ROOT = 'C:\Users\ANHANGUERA\develop\flutter'
-$flutter = Join-Path $env:FLUTTER_ROOT 'bin\flutter.bat'
-& $flutter pub get
-& $flutter analyze
-& $flutter test
+$env:FLUTTER_ROOT = 'C:\src\flutter'
+$env:Path = "$env:FLUTTER_ROOT\bin;" + $env:Path
+flutter doctor
 ```
 
-Para gerar Android e Web:
+Para iniciar a versão Web local com o retorno de login do Supabase na mesma origem, rode o script abaixo e mantenha a janela aberta enquanto testa o login. O endereço local será `http://localhost:3000`.
 
 ```powershell
-& $flutter build apk --release --dart-define-from-file=config/mobile.json
-& $flutter build web --release --no-web-resources-cdn --dart-define-from-file=config/mobile.json
+.\tool\run_web.ps1
 ```
 
-O APK sai em `build/app/outputs/flutter-apk/app-release.apk`; a Web sai em `build/web`. O predeploy do Firebase chama `tool/build_web.mjs` e gera a Web antes de publicar. No PowerShell, defina `FLUTTER_ROOT` e rode `firebase.cmd deploy --only hosting --project ecoscanai-66682`.
+Para resolver dependências, analisar, testar e compilar Web e APK com as mesmas definições do app, rode:
+
+```powershell
+.\tool\build_all.ps1
+```
+
+O APK sai em `build/app/outputs/flutter-apk/app-release.apk`; a Web sai em `build/web`. O workflow ativo `.github/workflows/build-and-deploy.yml` compila as duas versões em cada envio à branch `main`, guarda os artefatos na aba Actions e publica a Web no Firebase Hosting se o segredo de deploy estiver configurado.
 
 ## Segurança e distribuição
 
